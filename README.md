@@ -3,7 +3,7 @@
 > **Note:** This is a fork of [NxEmu](https://github.com/N3xoX1/nxemu). All credit for NxEmu goes to its original creator ([N3xoX1](https://github.com/N3xoX1)) and the upstream NxEmu contributors (with decryption support adapted from [Eden](https://github.com/eden-emulator/eden) and no ingame watermark).
 
 
-
+The main goal of this fork is to bring more attention to NXEmu so more developers check it out, fork it, and build something even better. 
 
 
 
