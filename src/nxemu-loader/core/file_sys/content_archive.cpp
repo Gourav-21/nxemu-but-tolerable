@@ -6,6 +6,8 @@
 #include <optional>
 #include <utility>
 
+#include "core/crypto/aes_util.h"
+#include "core/crypto/key_manager.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/partition_filesystem.h"
 #include "core/file_sys/vfs/vfs_offset.h"
@@ -14,6 +16,7 @@
 #include "yuzu_common/polyfill_ranges.h"
 
 #include "core/file_sys/fssystem/fssystem_compression_configuration.h"
+#include "core/file_sys/fssystem/fssystem_crypto_configuration.h"
 #include "core/file_sys/fssystem/fssystem_nca_file_system_driver.h"
 
 namespace FileSys
@@ -25,7 +28,7 @@ static u8 MasterKeyIdForKeyGeneration(u8 key_generation)
 }
 
 NCA::NCA(VirtualFile file_, const NCA * base_nca) :
-    file(std::move(file_))
+    file(std::move(file_)), keys{Core::Crypto::KeyManager::Instance()}
 {
     if (file == nullptr)
     {
@@ -34,16 +37,61 @@ NCA::NCA(VirtualFile file_, const NCA * base_nca) :
     }
 
     reader = std::make_shared<NcaReader>();
-    Result rc = reader->Initialize(file, GetNcaCompressionConfiguration());
+    Result rc = reader->Initialize(file, GetCryptoConfiguration(), GetNcaCompressionConfiguration());
     if (R_FAILED(rc))
     {
-        if (rc != ResultInvalidNcaSignature)
-        {
-            LOG_ERROR(Loader, "File reader errored out during header read: {:#x}",
-                      rc.GetInnerValue());
-        }
+        LOG_ERROR(Loader, "File reader errored out during header read of {}: {:#x}",
+                  file->GetName(), rc.GetInnerValue());
         status = LoaderResultStatus::ErrorBadNCAHeader;
         return;
+    }
+
+    if (reader->GetMagic() != NcaHeader::MagicDecrypted)
+    {
+        // Ensure we have the proper key area keys to continue.
+        const u8 master_key_id = MasterKeyIdForKeyGeneration(reader->GetKeyGeneration());
+        if (!keys.HasKey(Core::Crypto::S128KeyType::KeyArea, master_key_id, reader->GetKeyIndex()))
+        {
+            LOG_ERROR(Loader, "Cannot decrypt {}: keys for gen 0x{:02X}+ required.",
+                      file->GetName(), reader->GetKeyGeneration());
+            status = LoaderResultStatus::ErrorMissingKeyAreaKey;
+            return;
+        }
+
+        RightsId rights_id{};
+        reader->GetRightsId(rights_id.data(), rights_id.size());
+        if (rights_id != RightsId{})
+        {
+            // External decryption key required; provide it here.
+            u128 rights_id_u128;
+            std::memcpy(rights_id_u128.data(), rights_id.data(), sizeof(rights_id));
+
+            auto titlekey = keys.GetKey(Core::Crypto::S128KeyType::Titlekey, rights_id_u128[1],
+                                        rights_id_u128[0]);
+            if (titlekey == Core::Crypto::Key128{})
+            {
+                LOG_ERROR(Loader, "Cannot decrypt {}: missing titlekey for rights_id",
+                          file->GetName());
+                status = LoaderResultStatus::ErrorMissingTitlekey;
+                return;
+            }
+
+            if (!keys.HasKey(Core::Crypto::S128KeyType::Titlekek, master_key_id))
+            {
+                LOG_ERROR(Loader, "Cannot decrypt {}: missing titlekek_{:02x}",
+                          file->GetName(), master_key_id);
+                status = LoaderResultStatus::ErrorMissingTitlekek;
+                return;
+            }
+
+            auto titlekek = keys.GetKey(Core::Crypto::S128KeyType::Titlekek, master_key_id);
+            Core::Crypto::AESCipher<Core::Crypto::Key128> cipher(titlekek,
+                                                                 Core::Crypto::Mode::ECB);
+            cipher.Transcode(titlekey.data(), titlekey.size(), titlekey.data(),
+                             Core::Crypto::Op::Decrypt);
+
+            reader->SetExternalDecryptionKey(titlekey.data(), titlekey.size());
+        }
     }
 
     const s32 fs_count = reader->GetFsCount();

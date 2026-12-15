@@ -64,6 +64,7 @@ public:
     uint32_t GetGameCardFirmwareUpdate(const char * utf8_path, char * versionBuffer, uint32_t versionBufferSize) const override;
     FirmwareInstallStatus InstallFirmwarePackage(const char * utf8_path, IFirmwareInstallObserver * observer, char * versionBuffer,
                                                  uint32_t versionBufferSize) override;
+    bool InstallKeysFile(const char * utf8_path) override;
     void SetDisabledAddons(uint64_t program_id, const char * const * names, uint32_t count) override;
     bool IsAddonDisabled(uint64_t program_id, const char * name) const override;
     LoaderResultStatus GetPMControlData(uint64_t program_id, uint8_t * buffer,

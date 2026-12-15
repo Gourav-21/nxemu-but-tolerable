@@ -3,6 +3,8 @@
 
 #include <cstring>
 
+#include "core/crypto/aes_util.h"
+#include "core/crypto/key_manager.h"
 #include "core/file_sys/fssystem/fssystem_aes_ctr_counter_extended_storage.h"
 #include "core/file_sys/fssystem/fssystem_aes_ctr_storage.h"
 #include "core/file_sys/fssystem/fssystem_nca_header.h"
@@ -60,6 +62,8 @@ Result AesCtrCounterExtendedStorage::Initialize(const void* key, size_t key_size
                                                 s32 entry_count,
                                                 std::unique_ptr<IDecryptor>&& decryptor) {
     // Validate preconditions.
+    ASSERT(key != nullptr);
+    ASSERT(key_size == KeySize);
     ASSERT(counter_offset >= 0);
     ASSERT(decryptor != nullptr);
 
@@ -73,6 +77,7 @@ Result AesCtrCounterExtendedStorage::Initialize(const void* key, size_t key_size
 
     // Set members.
     m_data_storage = data_storage;
+    std::memcpy(m_key.data(), key, key_size);
     m_secure_value = secure_value;
     m_counter_offset = counter_offset;
     m_decryptor = std::move(decryptor);
@@ -214,6 +219,19 @@ size_t AesCtrCounterExtendedStorage::Read(u8* buffer, size_t size, size_t offset
         const size_t cur_size = static_cast<size_t>(std::min(remaining_size, data_size));
         ASSERT(cur_size <= size);
 
+        // If necessary, perform decryption.
+        if (cur_entry.encryption_value == Entry::Encryption::Encrypted) {
+            const auto counter_offset = m_counter_offset + cur_entry_offset + data_offset;
+            NcaAesCtrUpperIv upper_iv = {
+                .part = {.generation = static_cast<u32>(cur_entry.generation),
+                         .secure_value = m_secure_value}};
+
+            std::array<u8, IvSize> iv;
+            AesCtrStorage::MakeIv(iv.data(), IvSize, upper_iv.value, counter_offset);
+
+            m_decryptor->Decrypt(cur_data, cur_size, m_key, iv);
+        }
+
         // Advance.
         cur_data += cur_size;
         cur_offset += cur_size;
@@ -225,7 +243,9 @@ size_t AesCtrCounterExtendedStorage::Read(u8* buffer, size_t size, size_t offset
 void SoftwareDecryptor::Decrypt(u8* buf, size_t buf_size,
                                 const std::array<u8, AesCtrCounterExtendedStorage::KeySize>& key,
                                 const std::array<u8, AesCtrCounterExtendedStorage::IvSize>& iv) {
-    UNIMPLEMENTED();
+    Core::Crypto::AESCipher<Core::Crypto::Key128> cipher(key, Core::Crypto::Mode::CTR);
+    cipher.SetIV(iv);
+    cipher.Transcode(buf, buf_size, buf, Core::Crypto::Op::Decrypt);
 }
 
 } // namespace FileSys

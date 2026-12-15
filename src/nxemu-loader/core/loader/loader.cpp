@@ -69,9 +69,10 @@ LoaderFileType IdentifyFile(FileSys::VirtualFile file)
         // A DNSP may legitimately contain only update or add-on content.
         if (GuessFromFilename(file->GetName()) == LoaderFileType::NSP)
         {
+            LOG_WARNING(Loader, "IdentifyFile: NSP {} could not be identified as a bootable game", file->GetName());
             return LoaderFileType::Unknown;
         }
-        UNIMPLEMENTED();
+        LOG_WARNING(Loader, "IdentifyFile: {} could not be identified", file->GetName());
         return LoaderFileType::Unknown;
     }
 }
@@ -89,11 +90,11 @@ LoaderFileType GuessFromFilename(const std::string & name)
     {
         return LoaderFileType::NCA;
     }
-    if (extension == "dxci")
+    if (extension == "xci" || extension == "dxci")
     {
         return LoaderFileType::XCI;
     }
-    if (extension == "dnsp")
+    if (extension == "nsp" || extension == "dnsp")
     {
         return LoaderFileType::NSP;
     }

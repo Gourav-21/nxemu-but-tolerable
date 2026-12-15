@@ -12,6 +12,10 @@
 #include "core/file_sys/vfs/vfs.h"
 
 
+namespace Core::Crypto {
+class KeyManager;
+}
+
 namespace FileSys {
 
 class PartitionFilesystem;
@@ -57,6 +61,7 @@ public:
     VirtualDir GetParentDirectory() const override;
 
 private:
+    void SetTicketKeys(const std::vector<VirtualFile>& files);
     void InitializeExeFSAndRomFS(const std::vector<VirtualFile>& files);
     void ReadNCAs(const std::vector<VirtualFile>& files);
 
@@ -71,6 +76,7 @@ private:
     std::map<uint64_t, LoaderResultStatus> program_status;
 
     std::shared_ptr<PartitionFilesystem> pfs;
+    Core::Crypto::KeyManager& keys;
     // Map title id -> {map type -> NCA}
     NcaCollection ncas;
     std::set<uint64_t> program_ids;

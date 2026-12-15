@@ -6,6 +6,7 @@
 
 #include <fmt/ostream.h>
 
+#include "core/crypto/key_manager.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/nca_metadata.h"
@@ -23,7 +24,8 @@ NSP::NSP(VirtualFile file_, uint64_t title_id_, std::size_t program_index_, uint
     file(std::move(file_)), expected_program_id(title_id_),
     program_index(program_index_), content_filter_base_id(content_filter_base_id_),
     status{LoaderResultStatus::Success},
-    pfs(std::make_shared<PartitionFilesystem>(file))
+    pfs(std::make_shared<PartitionFilesystem>(file)),
+    keys{Core::Crypto::KeyManager::Instance()}
 {
     if (pfs->GetStatus() != LoaderResultStatus::Success)
     {
@@ -38,6 +40,7 @@ NSP::NSP(VirtualFile file_, uint64_t title_id_, std::size_t program_index_, uint
         InitializeExeFSAndRomFS(files);
         return;
     }
+    SetTicketKeys(files);
     ReadNCAs(files);
 }
 
@@ -228,6 +231,29 @@ VirtualDir NSP::GetParentDirectory() const
     return file->GetContainingDirectory();
 }
 
+void NSP::SetTicketKeys(const std::vector<VirtualFile> & files)
+{
+    for (const auto & ticket_file : files)
+    {
+        if (ticket_file == nullptr)
+        {
+            continue;
+        }
+
+        if (ticket_file->GetExtension() != "tik")
+        {
+            continue;
+        }
+
+        const auto ticket = Core::Crypto::Ticket::Read(ticket_file);
+        if (!keys.AddTicket(ticket))
+        {
+            LOG_WARNING(Common_Filesystem, "Could not load NSP ticket {}", ticket_file->GetName());
+            continue;
+        }
+    }
+}
+
 void NSP::InitializeExeFSAndRomFS(const std::vector<VirtualFile> & files)
 {
     exefs = pfs;
@@ -259,6 +285,9 @@ void NSP::ReadNCAs(const std::vector<VirtualFile> & files)
         // for a title ID or content type would assert.
         if (nca->GetStatus() != LoaderResultStatus::Success || nca->GetSubdirectories().empty())
         {
+            LOG_WARNING(Service_FS, "NSP meta NCA {} failed (status={}, subdirs={})",
+                        outer_file->GetName(), static_cast<int>(nca->GetStatus()),
+                        nca->GetSubdirectories().size());
             continue;
         }
 

@@ -19,6 +19,7 @@ struct Result
 };
 
 void RecoverInterrupted();
+void TryAutoDetectEdenFirmware(const FileSys::VirtualFilesystem & vfs, ::FileSystemController & fs_controller);
 
 Result Install(const std::filesystem::path & source, const FileSys::VirtualFilesystem & vfs, ::FileSystemController & fs_controller,
                IFirmwareInstallObserver * observer);

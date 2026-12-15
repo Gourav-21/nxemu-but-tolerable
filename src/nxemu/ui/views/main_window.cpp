@@ -3102,7 +3102,7 @@ void MainWindow::RefreshFirmwareVersion()
 
 void MainWindow::LoadFile()
 {
-    const std::string filter = FileFilter({{Tr("Switch games"), "*.nx;*.dxci;*.dnsp;*.nro"}, {Tr("All files"), "*.*"}});
+    const std::string filter = FileFilter({{Tr("Switch games"), "*.nx;*.xci;*.dxci;*.nsp;*.dnsp;*.nro"}, {Tr("All files"), "*.*"}});
     Path selected;
     if (FileSelect(m_window.NativeHandle(), Path(Path::CURRENT_DIRECTORY), filter.c_str(), true, selected))
     {
@@ -3456,10 +3456,32 @@ void MainWindow::UpdateStatusText()
                       "</span><span class=\"status-metric-label\">FPS</span>";
         }
     }
-    else if (!m_firmwareVersion.empty())
+    else
     {
-        status = "<span class=\"status-metric-label status-firmware-label\">" + encode(Tr("Firmware")) +
-                 "</span><span class=\"status-metric-value\">" + encode(m_firmwareVersion) + "</span>";
+        auto hasKeyFile = [](const char * filename) {
+            if (Common::FS::Exists(Common::FS::GetYuzuPath(Common::FS::YuzuPath::KeysDir) / filename))
+                return true;
+            if (Common::FS::Exists(Common::FS::GetExeDirectory() / "keys" / filename))
+                return true;
+#ifdef _WIN32
+            if (Common::FS::Exists(Common::FS::GetAppDataRoamingDirectory() / "eden" / "keys" / filename))
+                return true;
+#else
+            if (Common::FS::Exists(Common::FS::GetDataDirectory("XDG_DATA_HOME") / "eden" / "keys" / filename))
+                return true;
+#endif
+            return false;
+        };
+        const bool hasProd = hasKeyFile("prod.keys");
+        const bool hasTitle = hasKeyFile("title.keys");
+        std::string keysText = hasProd ? (hasTitle ? "prod + title" : "prod.keys") : "Missing";
+        status = "<span class=\"status-metric-label status-firmware-label\">" + encode(Tr("Keys")) +
+                 "</span><span class=\"status-metric-value\">" + encode(keysText) + "</span>";
+        if (!m_firmwareVersion.empty())
+        {
+            status += "<span class=\"status-metric-label status-firmware-label\">  ·  " + encode(Tr("Firmware")) +
+                      "</span><span class=\"status-metric-value\">" + encode(m_firmwareVersion) + "</span>";
+        }
     }
     if (Rml::Element * text = m_document->GetElementById("status-text"); text != nullptr && text->GetInnerRML() != status)
     {

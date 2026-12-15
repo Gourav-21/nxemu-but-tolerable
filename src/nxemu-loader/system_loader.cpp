@@ -3,6 +3,7 @@
 #include "core/file_sys/vfs/backing_read_traffic.h"
 #include <nxemu-module-spec/system_loader.h>
 #include "core/core.h"
+#include "core/crypto/key_manager.h"
 #include "core/file_sys/card_image.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
@@ -26,6 +27,7 @@
 #include "loader_settings.h"
 #include "loader_settings_identifiers.h"
 #include "rom_info.h"
+#include "yuzu_common/fs/path_util.h"
 #include "yuzu_common/hex_util.h"
 #include <algorithm>
 #include <atomic>
@@ -66,7 +68,9 @@ StorageId GetStorageIdForFrontendSlot(std::optional<FileSys::ContentProviderUnio
 }
 
 const char * const kSupportedGameExtensions[] = {
+    "xci",
     "dxci",
+    "nsp",
     "dnsp",
     "nx",
     "nro",
@@ -204,6 +208,7 @@ bool Systemloader::Initialize()
     impl->m_contentProvider->SetSlot(FileSys::ContentProviderUnionSlot::FrontendManual, &impl->m_manualContentProvider->Provider());
     FirmwareInstall::RecoverInterrupted();
     impl->m_fsController.CreateFactories(*impl->m_virtualFilesystem, false);
+    FirmwareInstall::TryAutoDetectEdenFirmware(impl->m_virtualFilesystem, impl->m_fsController);
     return true;
 }
 
@@ -976,6 +981,58 @@ FirmwareInstallStatus Systemloader::InstallFirmwarePackage(const char * utf8_pat
         versionBuffer[length] = '\0';
     }
     return result.status;
+}
+
+bool Systemloader::InstallKeysFile(const char * utf8_path)
+{
+    if (utf8_path == nullptr || utf8_path[0] == '\0')
+    {
+        return false;
+    }
+    const std::filesystem::path src{Common::FS::ToU8String(utf8_path)};
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(src, ec))
+    {
+        return false;
+    }
+
+    const std::filesystem::path keys_dir = Common::FS::GetYuzuPath(Common::FS::YuzuPath::YuzuDir) / "keys";
+    std::filesystem::create_directories(keys_dir, ec);
+    if (ec)
+    {
+        return false;
+    }
+
+    const std::filesystem::path current_keys_dir = Common::FS::GetYuzuPath(Common::FS::YuzuPath::KeysDir);
+    if (current_keys_dir != keys_dir)
+    {
+        for (const char * name : {"prod.keys", "title.keys"})
+        {
+            const std::filesystem::path existing = current_keys_dir / name;
+            const std::filesystem::path target = keys_dir / name;
+            if (std::filesystem::is_regular_file(existing, ec) && !std::filesystem::exists(target, ec))
+            {
+                std::filesystem::copy_file(existing, target, std::filesystem::copy_options::none, ec);
+                ec.clear();
+            }
+        }
+    }
+
+    std::string filename = Common::FS::PathToUTF8String(src.filename());
+    std::string lower_name = filename;
+    std::transform(lower_name.begin(), lower_name.end(), lower_name.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const char * target_name = (lower_name == "title.keys") ? "title.keys" : "prod.keys";
+
+    std::filesystem::copy_file(src, keys_dir / target_name, std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec)
+    {
+        return false;
+    }
+
+    Common::FS::SetYuzuPath(Common::FS::YuzuPath::KeysDir, keys_dir);
+    Core::Crypto::KeyManager::Instance().ReloadKeys();
+    return Core::Crypto::KeyManager::Instance().AreKeysLoaded();
 }
 
 void Systemloader::GetBackingReadTraffic(StorageReadTraffic* out) const {

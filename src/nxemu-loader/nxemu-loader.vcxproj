@@ -47,6 +47,11 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="core\core.h" />
+    <ClInclude Include="core\crypto\aes_util.h" />
+    <ClInclude Include="core\crypto\ctr_encryption_layer.h" />
+    <ClInclude Include="core\crypto\encryption_layer.h" />
+    <ClInclude Include="core\crypto\key_manager.h" />
+    <ClInclude Include="core\crypto\xts_encryption_layer.h" />
     <ClInclude Include="core\file_sys\bis_factory.h" />
     <ClInclude Include="core\file_sys\card_image.h" />
     <ClInclude Include="core\file_sys\code_mods.h" />
@@ -57,6 +62,8 @@
     <ClInclude Include="core\file_sys\filesystem.h" />
     <ClInclude Include="core\file_sys\fsmitm_romfsbuild.h" />
     <ClInclude Include="core\file_sys\fssystem\fssystem_aes_ctr_counter_extended_storage.h" />
+    <ClInclude Include="core\file_sys\fssystem\fssystem_aes_ctr_storage.h" />
+    <ClInclude Include="core\file_sys\fssystem\fssystem_aes_xts_storage.h" />
     <ClInclude Include="core\file_sys\fssystem\fssystem_alignment_matching_storage.h" />
     <ClInclude Include="core\file_sys\fssystem\fssystem_alignment_matching_storage_impl.h" />
     <ClInclude Include="core\file_sys\fssystem\fssystem_bucket_tree.h" />
@@ -65,6 +72,7 @@
     <ClInclude Include="core\file_sys\fssystem\fssystem_compressed_storage.h" />
     <ClInclude Include="core\file_sys\fssystem\fssystem_compression_common.h" />
     <ClInclude Include="core\file_sys\fssystem\fssystem_compression_configuration.h" />
+    <ClInclude Include="core\file_sys\fssystem\fssystem_crypto_configuration.h" />
     <ClInclude Include="core\file_sys\fssystem\fssystem_hierarchical_integrity_verification_storage.h" />
     <ClInclude Include="core\file_sys\fssystem\fssystem_hierarchical_sha256_storage.h" />
     <ClInclude Include="core\file_sys\fssystem\fssystem_indirect_storage.h" />
@@ -76,6 +84,7 @@
     <ClInclude Include="core\file_sys\fssystem\fssystem_pooled_buffer.h" />
     <ClInclude Include="core\file_sys\fssystem\fssystem_sparse_storage.h" />
     <ClInclude Include="core\file_sys\fssystem\fssystem_switch_storage.h" />
+    <ClInclude Include="core\file_sys\fssystem\fssystem_utility.h" />
     <ClInclude Include="core\file_sys\fssystem\fs_i_storage.h" />
     <ClInclude Include="core\file_sys\fssystem\fs_types.h" />
     <ClInclude Include="core\file_sys\fs_filesystem.h" />
@@ -152,10 +161,18 @@
     <ClCompile Include="core\file_sys\control_metadata.cpp" />
     <ClCompile Include="core\file_sys\filesystem.cpp" />
     <ClCompile Include="core\file_sys\fsmitm_romfsbuild.cpp" />
+    <ClCompile Include="core\crypto\aes_util.cpp" />
+    <ClCompile Include="core\crypto\ctr_encryption_layer.cpp" />
+    <ClCompile Include="core\crypto\encryption_layer.cpp" />
+    <ClCompile Include="core\crypto\key_manager.cpp" />
+    <ClCompile Include="core\crypto\xts_encryption_layer.cpp" />
     <ClCompile Include="core\file_sys\fssystem\fssystem_aes_ctr_counter_extended_storage.cpp" />
+    <ClCompile Include="core\file_sys\fssystem\fssystem_aes_ctr_storage.cpp" />
+    <ClCompile Include="core\file_sys\fssystem\fssystem_aes_xts_storage.cpp" />
     <ClCompile Include="core\file_sys\fssystem\fssystem_alignment_matching_storage_impl.cpp" />
     <ClCompile Include="core\file_sys\fssystem\fssystem_bucket_tree.cpp" />
     <ClCompile Include="core\file_sys\fssystem\fssystem_compression_configuration.cpp" />
+    <ClCompile Include="core\file_sys\fssystem\fssystem_crypto_configuration.cpp" />
     <ClCompile Include="core\file_sys\fssystem\fssystem_hierarchical_integrity_verification_storage.cpp" />
     <ClCompile Include="core\file_sys\fssystem\fssystem_hierarchical_sha256_storage.cpp" />
     <ClCompile Include="core\file_sys\fssystem\fssystem_indirect_storage.cpp" />
@@ -166,6 +183,7 @@
     <ClCompile Include="core\file_sys\fssystem\fssystem_nca_reader.cpp" />
     <ClCompile Include="core\file_sys\fssystem\fssystem_pooled_buffer.cpp" />
     <ClCompile Include="core\file_sys\fssystem\fssystem_sparse_storage.cpp" />
+    <ClCompile Include="core\file_sys\fssystem\fssystem_utility.cpp" />
     <ClCompile Include="core\file_sys\ips_layer.cpp" />
     <ClCompile Include="core\file_sys\nca_metadata.cpp" />
     <ClCompile Include="core\file_sys\partition_filesystem.cpp" />

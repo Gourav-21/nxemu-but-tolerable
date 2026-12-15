@@ -5,6 +5,8 @@
 
 #include "core/file_sys/fssystem/fssystem_nca_file_system_driver.h"
 #include "core/file_sys/fssystem/fssystem_aes_ctr_counter_extended_storage.h"
+#include "core/file_sys/fssystem/fssystem_aes_ctr_storage.h"
+#include "core/file_sys/fssystem/fssystem_aes_xts_storage.h"
 #include "core/file_sys/fssystem/fssystem_alignment_matching_storage.h"
 #include "core/file_sys/fssystem/fssystem_compressed_storage.h"
 #include "core/file_sys/fssystem/fssystem_hierarchical_integrity_verification_storage.h"
@@ -173,7 +175,10 @@ Result NcaFileSystemDriver::OpenStorageImpl(VirtualFile * out, NcaFsHeaderReader
     if (patch_info.HasAesCtrExTable())
     {
         // Check the encryption type.
-        ASSERT(out_header_reader->GetEncryptionType() == NcaFsHeader::EncryptionType::None);
+        ASSERT(out_header_reader->GetEncryptionType() == NcaFsHeader::EncryptionType::None ||
+               out_header_reader->GetEncryptionType() == NcaFsHeader::EncryptionType::AesCtrEx ||
+               out_header_reader->GetEncryptionType() ==
+                   NcaFsHeader::EncryptionType::AesCtrExSkipLayerHash);
 
         // Create the ex meta storage.
         VirtualFile aes_ctr_ex_storage_meta_storage = patch_meta_aes_ctr_ex_meta_storage;
@@ -205,7 +210,36 @@ Result NcaFileSystemDriver::OpenStorageImpl(VirtualFile * out, NcaFsHeaderReader
     }
     else
     {
-        if (out_header_reader->GetEncryptionType() != NcaFsHeader::EncryptionType::None)
+        // Create the appropriate storage for the encryption type.
+        const bool is_pre_decrypted = m_reader->GetMagic() == NcaHeader::MagicDecrypted;
+        if (!is_pre_decrypted)
+        {
+            switch (out_header_reader->GetEncryptionType())
+            {
+            case NcaFsHeader::EncryptionType::None:
+                break;
+            case NcaFsHeader::EncryptionType::AesXts:
+                R_TRY(this->CreateAesXtsStorage(std::addressof(storage), std::move(storage),
+                                                fs_data_offset));
+                break;
+            case NcaFsHeader::EncryptionType::AesCtr:
+                R_TRY(this->CreateAesCtrStorage(std::addressof(storage), std::move(storage),
+                                                fs_data_offset, out_header_reader->GetAesCtrUpperIv(),
+                                                AlignmentStorageRequirement::None));
+                break;
+            case NcaFsHeader::EncryptionType::AesCtrSkipLayerHash: {
+                VirtualFile aes_ctr_storage;
+                R_TRY(this->CreateAesCtrStorage(std::addressof(aes_ctr_storage), storage,
+                                                fs_data_offset, out_header_reader->GetAesCtrUpperIv(),
+                                                AlignmentStorageRequirement::None));
+                R_TRY(this->CreateRegionSwitchStorage(std::addressof(storage), out_header_reader,
+                                                      std::move(storage), std::move(aes_ctr_storage)));
+            } break;
+            default:
+                R_THROW(ResultInvalidNcaFsHeaderEncryptionType);
+            }
+        }
+        else if (out_header_reader->GetEncryptionType() != NcaFsHeader::EncryptionType::None)
         {
             R_THROW(ResultInvalidNcaFsHeaderEncryptionType);
         }
@@ -376,13 +410,35 @@ Result NcaFileSystemDriver::OpenIndirectableStorageAsOriginal(
     }
 
     // Create the appropriate storage for the encryption type.
-    switch (header_reader->GetEncryptionType())
+    const bool is_pre_decrypted = m_reader->GetMagic() == NcaHeader::MagicDecrypted;
+    if (!is_pre_decrypted)
     {
-    case NcaFsHeader::EncryptionType::None:
-        // If there's no encryption, use the base storage we made previously.
-        break;
-    default:
-        R_THROW(ResultInvalidNcaFsHeaderEncryptionType);
+        switch (header_reader->GetEncryptionType())
+        {
+        case NcaFsHeader::EncryptionType::None:
+            break;
+        case NcaFsHeader::EncryptionType::AesXts:
+            R_TRY(this->CreateAesXtsStorage(std::addressof(storage), std::move(storage),
+                                            fs_data_offset));
+            break;
+        case NcaFsHeader::EncryptionType::AesCtr:
+            R_TRY(this->CreateAesCtrStorage(std::addressof(storage), std::move(storage),
+                                            fs_data_offset, header_reader->GetAesCtrUpperIv(),
+                                            AlignmentStorageRequirement::CacheBlockSize));
+            break;
+        default:
+            R_THROW(ResultInvalidNcaFsHeaderEncryptionType);
+        }
+    }
+    else
+    {
+        switch (header_reader->GetEncryptionType())
+        {
+        case NcaFsHeader::EncryptionType::None:
+            break;
+        default:
+            R_THROW(ResultInvalidNcaFsHeaderEncryptionType);
+        }
     }
 
     // Set output storage.
@@ -412,12 +468,100 @@ Result NcaFileSystemDriver::CreateBodySubStorage(VirtualFile * out, s64 offset, 
     R_SUCCEED();
 }
 
+Result NcaFileSystemDriver::CreateAesCtrStorage(
+    VirtualFile * out, VirtualFile base_storage, s64 offset, const NcaAesCtrUpperIv & upper_iv,
+    AlignmentStorageRequirement alignment_storage_requirement)
+{
+    ASSERT(out != nullptr);
+    ASSERT(base_storage != nullptr);
+
+    std::array<u8, AesCtrStorage::IvSize> iv{};
+    AesCtrStorage::MakeIv(iv.data(), sizeof(iv), upper_iv.value, offset);
+
+    VirtualFile aes_ctr_storage;
+    if (m_reader->HasExternalDecryptionKey())
+    {
+        aes_ctr_storage = std::make_shared<AesCtrStorage>(
+            std::move(base_storage), m_reader->GetExternalDecryptionKey(), AesCtrStorage::KeySize,
+            iv.data(), AesCtrStorage::IvSize);
+        R_UNLESS(aes_ctr_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+    }
+    else
+    {
+        auto sw_storage = std::make_shared<AesCtrStorage>(
+            std::move(base_storage), m_reader->GetDecryptionKey(NcaHeader::DecryptionKey_AesCtr),
+            AesCtrStorage::KeySize, iv.data(), AesCtrStorage::IvSize);
+        R_UNLESS(sw_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+
+        aes_ctr_storage = std::move(sw_storage);
+    }
+
+    auto aligned_storage = std::make_shared<AlignmentMatchingStorage<NcaHeader::CtrBlockSize, 1>>(
+        std::move(aes_ctr_storage));
+    R_UNLESS(aligned_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+
+    *out = std::move(aligned_storage);
+    R_SUCCEED();
+}
+
+Result NcaFileSystemDriver::CreateAesXtsStorage(VirtualFile * out, VirtualFile base_storage, s64 offset)
+{
+    ASSERT(out != nullptr);
+    ASSERT(base_storage != nullptr);
+
+    std::array<u8, AesXtsStorage::IvSize> iv{};
+    AesXtsStorage::MakeAesXtsIv(iv.data(), sizeof(iv), offset, NcaHeader::XtsBlockSize);
+
+    const void * const key1 = m_reader->GetDecryptionKey(NcaHeader::DecryptionKey_AesXts1);
+    const void * const key2 = m_reader->GetDecryptionKey(NcaHeader::DecryptionKey_AesXts2);
+    auto xts_storage =
+        std::make_shared<AesXtsStorage>(std::move(base_storage), key1, key2, AesXtsStorage::KeySize,
+                                        iv.data(), AesXtsStorage::IvSize, NcaHeader::XtsBlockSize);
+    R_UNLESS(xts_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+
+    auto aligned_storage = std::make_shared<AlignmentMatchingStorage<NcaHeader::XtsBlockSize, 1>>(
+        std::move(xts_storage));
+    R_UNLESS(aligned_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+
+    *out = std::move(aligned_storage);
+    R_SUCCEED();
+}
+
 Result NcaFileSystemDriver::CreateSparseStorageMetaStorage(VirtualFile * out,
                                                            VirtualFile base_storage, s64 offset,
                                                            const NcaAesCtrUpperIv & upper_iv,
                                                            const NcaSparseInfo & sparse_info)
 {
-    UNIMPLEMENTED();
+    ASSERT(out != nullptr);
+    ASSERT(base_storage != nullptr);
+
+    s64 base_size = base_storage->GetSize();
+    const auto meta_offset = sparse_info.bucket.offset;
+    const auto meta_size = sparse_info.bucket.size;
+    R_UNLESS(meta_offset + meta_size - offset <= base_size, ResultNcaBaseStorageOutOfRangeB);
+
+    auto enc_storage = std::make_shared<OffsetVfsFile>(std::move(base_storage), meta_size, meta_offset);
+    R_UNLESS(enc_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+
+    VirtualFile decrypted_storage;
+    if (m_reader->GetMagic() != NcaHeader::MagicDecrypted)
+    {
+        R_TRY(this->CreateAesCtrStorage(std::addressof(decrypted_storage), std::move(enc_storage),
+                                        offset + meta_offset, sparse_info.MakeAesCtrUpperIv(upper_iv),
+                                        AlignmentStorageRequirement::None));
+    }
+    else
+    {
+        decrypted_storage = std::move(enc_storage);
+    }
+
+    std::vector<u8> meta_data(meta_size);
+    decrypted_storage->Read(meta_data.data(), meta_size, 0);
+
+    auto buffered_storage = std::make_shared<VectorVfsFile>(std::move(meta_data));
+    R_UNLESS(buffered_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+
+    *out = std::move(buffered_storage);
     R_SUCCEED();
 }
 
@@ -427,7 +571,36 @@ Result NcaFileSystemDriver::CreateSparseStorageCore(std::shared_ptr<SparseStorag
                                                     const NcaSparseInfo & sparse_info,
                                                     bool external_info)
 {
-    UNIMPLEMENTED();
+    ASSERT(out != nullptr);
+    ASSERT(base_storage != nullptr);
+    ASSERT(meta_storage != nullptr);
+
+    BucketTree::Header header;
+    std::memcpy(std::addressof(header), sparse_info.bucket.header.data(), sizeof(header));
+    R_TRY(header.Verify());
+
+    const auto node_offset = 0;
+    const auto node_size = SparseStorage::QueryNodeStorageSize(header.entry_count);
+    const auto entry_offset = node_offset + node_size;
+    const auto entry_size = SparseStorage::QueryEntryStorageSize(header.entry_count);
+
+    auto sparse_storage = std::make_shared<SparseStorage>();
+    R_UNLESS(sparse_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+
+    ASSERT(header.entry_count != 0);
+
+    R_TRY(sparse_storage->Initialize(
+        std::make_shared<OffsetVfsFile>(meta_storage, node_size, node_offset),
+        std::make_shared<OffsetVfsFile>(meta_storage, entry_size, entry_offset),
+        header.entry_count));
+
+    if (!external_info)
+    {
+        sparse_storage->SetDataStorage(
+            std::make_shared<OffsetVfsFile>(std::move(base_storage), base_size, 0));
+    }
+
+    *out = std::move(sparse_storage);
     R_SUCCEED();
 }
 
@@ -437,7 +610,56 @@ Result NcaFileSystemDriver::CreateSparseStorage(VirtualFile * out, s64 * out_fs_
                                                 const NcaAesCtrUpperIv & upper_iv,
                                                 const NcaSparseInfo & sparse_info)
 {
-    UNIMPLEMENTED();
+    ASSERT(out != nullptr);
+    ASSERT(out_fs_data_offset != nullptr);
+
+    R_UNLESS(sparse_info.generation != 0, ResultInvalidNcaHeader);
+
+    BucketTree::Header header;
+    std::memcpy(std::addressof(header), sparse_info.bucket.header.data(), sizeof(header));
+    R_TRY(header.Verify());
+
+    const auto fs_offset = GetFsOffset(*m_reader, index);
+    const auto fs_end_offset = GetFsEndOffset(*m_reader, index);
+    const auto fs_size = fs_end_offset - fs_offset;
+
+    std::shared_ptr<SparseStorage> sparse_storage;
+    if (header.entry_count != 0)
+    {
+        VirtualFile body_substorage;
+        R_TRY(this->CreateBodySubStorage(std::addressof(body_substorage),
+                                         sparse_info.physical_offset,
+                                         sparse_info.GetPhysicalSize()));
+
+        VirtualFile meta_storage;
+        R_TRY(this->CreateSparseStorageMetaStorage(std::addressof(meta_storage), body_substorage,
+                                                   sparse_info.physical_offset, upper_iv,
+                                                   sparse_info));
+
+        if (out_meta_storage != nullptr)
+        {
+            *out_meta_storage = meta_storage;
+        }
+
+        R_TRY(this->CreateSparseStorageCore(std::addressof(sparse_storage), body_substorage,
+                                            sparse_info.GetPhysicalSize(), std::move(meta_storage),
+                                            sparse_info, false));
+    }
+    else
+    {
+        sparse_storage = std::make_shared<SparseStorage>();
+        R_UNLESS(sparse_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+
+        sparse_storage->Initialize(fs_size);
+    }
+
+    if (out_sparse_storage != nullptr)
+    {
+        *out_sparse_storage = sparse_storage;
+    }
+
+    *out_fs_data_offset = fs_offset;
+    *out = std::move(sparse_storage);
     R_SUCCEED();
 }
 
@@ -446,7 +668,61 @@ Result NcaFileSystemDriver::CreateSparseStorageMetaStorageWithVerification(
     const NcaAesCtrUpperIv & upper_iv, const NcaSparseInfo & sparse_info,
     const NcaMetaDataHashDataInfo & meta_data_hash_data_info)
 {
-    UNIMPLEMENTED();
+    ASSERT(out != nullptr);
+    ASSERT(base_storage != nullptr);
+
+    const s64 base_size = base_storage->GetSize();
+    const s64 meta_offset = sparse_info.bucket.offset;
+    const s64 meta_size = sparse_info.bucket.size;
+    R_UNLESS(meta_offset + meta_size - offset <= base_size, ResultNcaBaseStorageOutOfRangeB);
+
+    const s64 meta_data_hash_data_offset = meta_data_hash_data_info.offset;
+    const s64 meta_data_hash_data_size =
+        Common::AlignUp<s64>(meta_data_hash_data_info.size, NcaHeader::CtrBlockSize);
+    R_UNLESS(meta_data_hash_data_offset + meta_data_hash_data_size <= base_size,
+             ResultNcaBaseStorageOutOfRangeB);
+    R_UNLESS(meta_offset + meta_size <= meta_data_hash_data_offset,
+             ResultRomNcaInvalidSparseMetaDataHashDataOffset);
+    R_UNLESS(Common::IsAligned<s64>(meta_data_hash_data_offset, NcaHeader::CtrBlockSize),
+             ResultRomNcaInvalidSparseMetaDataHashDataOffset);
+    R_UNLESS(Common::IsAligned<s64>(meta_offset, NcaHeader::CtrBlockSize),
+             ResultInvalidNcaFsHeader);
+
+    auto enc_storage = std::make_shared<OffsetVfsFile>(
+        std::move(base_storage),
+        meta_data_hash_data_offset + meta_data_hash_data_size - meta_offset, meta_offset);
+    R_UNLESS(enc_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+
+    VirtualFile decrypted_storage;
+    if (m_reader->GetMagic() != NcaHeader::MagicDecrypted)
+    {
+        R_TRY(this->CreateAesCtrStorage(std::addressof(decrypted_storage), std::move(enc_storage),
+                                        offset + meta_offset, sparse_info.MakeAesCtrUpperIv(upper_iv),
+                                        AlignmentStorageRequirement::None));
+    }
+    else
+    {
+        decrypted_storage = std::move(enc_storage);
+    }
+
+    VirtualFile integrity_storage;
+    Result rc = this->CreateIntegrityVerificationStorageForMeta(
+        std::addressof(integrity_storage), out_layer_info_storage, std::move(decrypted_storage),
+        meta_offset, meta_data_hash_data_info);
+    if (rc == ResultInvalidNcaMetaDataHashDataSize)
+    {
+        R_THROW(ResultRomNcaInvalidSparseMetaDataHashDataSize);
+    }
+    if (rc == ResultInvalidNcaMetaDataHashDataHash)
+    {
+        R_THROW(ResultRomNcaInvalidSparseMetaDataHashDataHash);
+    }
+    R_TRY(rc);
+
+    auto meta_storage = std::make_shared<OffsetVfsFile>(std::move(integrity_storage), meta_size, 0);
+    R_UNLESS(meta_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+
+    *out = std::move(meta_storage);
     R_SUCCEED();
 }
 
@@ -538,7 +814,9 @@ Result NcaFileSystemDriver::CreateAesCtrExStorageMetaStorage(
     // Validate preconditions.
     ASSERT(out != nullptr);
     ASSERT(base_storage != nullptr);
-    ASSERT(encryption_type == NcaFsHeader::EncryptionType::None);
+    ASSERT(encryption_type == NcaFsHeader::EncryptionType::None ||
+           encryption_type == NcaFsHeader::EncryptionType::AesCtrEx ||
+           encryption_type == NcaFsHeader::EncryptionType::AesCtrExSkipLayerHash);
     ASSERT(patch_info.HasAesCtrExTable());
 
     // Validate patch info extents.
@@ -563,8 +841,16 @@ Result NcaFileSystemDriver::CreateAesCtrExStorageMetaStorage(
 
     // Create the decrypted storage.
     VirtualFile decrypted_storage;
-    R_UNLESS(encryption_type == NcaFsHeader::EncryptionType::None, ResultInvalidNcaHeader);
-    decrypted_storage = std::move(enc_storage);
+    if (encryption_type != NcaFsHeader::EncryptionType::None)
+    {
+        R_TRY(this->CreateAesCtrStorage(std::addressof(decrypted_storage), std::move(enc_storage),
+                                        offset + meta_offset, upper_iv,
+                                        AlignmentStorageRequirement::None));
+    }
+    else
+    {
+        decrypted_storage = std::move(enc_storage);
+    }
 
     // Create meta storage.
     std::shared_ptr<OffsetVfsFile> meta_storage = std::make_shared<OffsetVfsFile>(decrypted_storage, meta_size, 0);
@@ -626,7 +912,11 @@ Result NcaFileSystemDriver::CreateAesCtrExStorage(
     R_UNLESS(sw_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
 
     // Initialize the software storage.
-    R_TRY(sw_storage->Initialize(nullptr, 0, secure_value, counter_offset,
+    const void * const aes_ctr_key =
+        m_reader->HasExternalDecryptionKey()
+            ? m_reader->GetExternalDecryptionKey()
+            : m_reader->GetDecryptionKey(NcaHeader::DecryptionKey_AesCtr);
+    R_TRY(sw_storage->Initialize(aes_ctr_key, AesCtrStorage::KeySize, secure_value, counter_offset,
                                  data_storage, node_storage, entry_storage, entry_count,
                                  std::move(sw_decryptor)));
 
@@ -781,12 +1071,23 @@ Result NcaFileSystemDriver::CreatePatchMetaStorage(
     R_UNLESS(meta_data_hash_data_offset + meta_data_hash_data_size <= base_size,
              ResultNcaBaseStorageOutOfRangeB);
 
-    // The loader accepts decrypted NCAs, so this region is already decrypted.
-    std::shared_ptr<OffsetVfsFile> decrypted_storage = std::make_shared<OffsetVfsFile>(
+    auto enc_storage = std::make_shared<OffsetVfsFile>(
         std::move(base_storage),
         meta_data_hash_data_offset + meta_data_hash_data_size - patch_info.indirect_offset,
         patch_info.indirect_offset);
-    R_UNLESS(decrypted_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+    R_UNLESS(enc_storage != nullptr, ResultAllocationMemoryFailedAllocateShared);
+
+    VirtualFile decrypted_storage;
+    if (m_reader->GetMagic() != NcaHeader::MagicDecrypted)
+    {
+        R_TRY(this->CreateAesCtrStorage(std::addressof(decrypted_storage), std::move(enc_storage),
+                                        offset + patch_info.indirect_offset, upper_iv,
+                                        AlignmentStorageRequirement::None));
+    }
+    else
+    {
+        decrypted_storage = std::move(enc_storage);
+    }
 
     // Verify the patch metadata hash layer before exposing the bucket-tree tables.
     VirtualFile integrity_storage;

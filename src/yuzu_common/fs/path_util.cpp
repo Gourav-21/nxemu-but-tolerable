@@ -139,18 +139,35 @@ public:
         }
 #endif
 
+#ifdef _WIN32
+        const fs::path eden_path = GetAppDataRoamingDirectory() / "eden";
+#else
+        const fs::path eden_path = GetDataDirectory("XDG_DATA_HOME") / "eden";
+#endif
+        const bool has_eden_keys =
+            IsDir(eden_path / KEYS_DIR) && !Exists(yuzu_path / KEYS_DIR / "prod.keys");
+        const bool has_eden_nand =
+            IsDir(eden_path / NAND_DIR) &&
+            !IsDir(yuzu_path / NAND_DIR / "system" / "Contents" / "registered");
+        const bool has_eden_sdmc =
+            IsDir(eden_path / SDMC_DIR) && !IsDir(yuzu_path / SDMC_DIR);
+
         GenerateYuzuPath(YuzuPath::YuzuDir, yuzu_path);
         GenerateYuzuPath(YuzuPath::AmiiboDir, yuzu_path / AMIIBO_DIR);
         GenerateYuzuPath(YuzuPath::CacheDir, yuzu_path_cache);
         GenerateYuzuPath(YuzuPath::ConfigDir, yuzu_path_config);
         GenerateYuzuPath(YuzuPath::CrashDumpsDir, yuzu_path / CRASH_DUMPS_DIR);
         GenerateYuzuPath(YuzuPath::DumpDir, yuzu_path / DUMP_DIR);
+        GenerateYuzuPath(YuzuPath::KeysDir,
+                         has_eden_keys ? (eden_path / KEYS_DIR) : (yuzu_path / KEYS_DIR));
         GenerateYuzuPath(YuzuPath::LoadDir, yuzu_path / LOAD_DIR);
         GenerateYuzuPath(YuzuPath::LogDir, yuzu_path / LOG_DIR);
-        GenerateYuzuPath(YuzuPath::NANDDir, yuzu_path / NAND_DIR);
+        GenerateYuzuPath(YuzuPath::NANDDir,
+                         has_eden_nand ? (eden_path / NAND_DIR) : (yuzu_path / NAND_DIR));
         GenerateYuzuPath(YuzuPath::PlayTimeDir, yuzu_path / PLAY_TIME_DIR);
         GenerateYuzuPath(YuzuPath::ScreenshotsDir, yuzu_path / SCREENSHOTS_DIR);
-        GenerateYuzuPath(YuzuPath::SDMCDir, yuzu_path / SDMC_DIR);
+        GenerateYuzuPath(YuzuPath::SDMCDir,
+                         has_eden_sdmc ? (eden_path / SDMC_DIR) : (yuzu_path / SDMC_DIR));
         GenerateYuzuPath(YuzuPath::ShaderDir, yuzu_path / SHADER_DIR);
         GenerateYuzuPath(YuzuPath::TASDir, yuzu_path / TAS_DIR);
         GenerateYuzuPath(YuzuPath::IconsDir, yuzu_path / ICONS_DIR);

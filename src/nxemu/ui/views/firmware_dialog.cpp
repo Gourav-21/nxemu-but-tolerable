@@ -39,9 +39,9 @@ Outcome OutcomeOf(FirmwareInstallStatus status)
         return {Tr("The source could not be read"), Tr("Check that the file or the folder is still there and that NXEmu may read it.")};
     case FirmwareInstallStatus::NotFirmware:
         return {Tr("No firmware found there"),
-                Tr("Choose a firmware .zip archive, a firmware .dnsp, a .dxci game card image that carries an update, or a folder of the firmware's .nca files.")};
+                Tr("Choose a firmware .zip archive, a firmware .nsp/.dnsp, a .xci/.dxci game card image that carries an update, or a folder of the firmware's .nca files.")};
     case FirmwareInstallStatus::Encrypted:
-        return {Tr("This firmware is encrypted"), Tr("NXEmu installs decrypted firmware only. Decrypt it first, then install it again.")};
+        return {Tr("This firmware is encrypted"), Tr("Select your prod.keys file first, or decrypt the firmware before installing.")};
     case FirmwareInstallStatus::StorageUnavailable:
         return {Tr("The console's storage cannot be written"), Tr("Check that NXEmu may write to its data folder, then try again.")};
     case FirmwareInstallStatus::ReplaceFailed:
@@ -147,7 +147,7 @@ void FirmwareDialog::OnCommand(const std::string & command)
     const FirmwareInstaller::Phase phase = m_installer.Current().phase;
     if (command == "pick-file" && phase == FirmwareInstaller::Phase::Idle)
     {
-        const std::string filter = FileFilter({{Tr("Firmware"), "*.zip;*.dnsp;*.dxci;*.nx"}, {Tr("All files"), "*.*"}});
+        const std::string filter = FileFilter({{Tr("Firmware"), "*.zip;*.nsp;*.dnsp;*.xci;*.dxci;*.nx"}, {Tr("All files"), "*.*"}});
         Path selected;
         if (FileSelect(m_window.NativeHandle(), Path(Path::CURRENT_DIRECTORY), filter.c_str(), true, selected))
         {
@@ -160,6 +160,27 @@ void FirmwareDialog::OnCommand(const std::string & command)
         if (!std::string(static_cast<const char *>(selected)).empty())
         {
             Install(static_cast<const char *>(selected));
+        }
+    }
+    else if (command == "pick-keys" && phase == FirmwareInstaller::Phase::Idle)
+    {
+        const std::string filter = FileFilter({{Tr("Keys"), "*.keys"}, {Tr("All files"), "*.*"}});
+        Path selected;
+        if (FileSelect(m_window.NativeHandle(), Path(Path::CURRENT_DIRECTORY), filter.c_str(), true, selected))
+        {
+            const bool loaded = m_loader->InstallKeysFile(static_cast<const char *>(selected));
+            m_host.installEnded();
+            const std::string version = InstalledVersion(*m_loader);
+            if (loaded)
+            {
+                SetText("firmware-installed", version.empty()
+                                                  ? Tr("Keys loaded. No firmware is installed yet.")
+                                                  : Tr("Keys loaded. Firmware %1 is installed.", {version}));
+            }
+            else
+            {
+                SetText("firmware-installed", Tr("Could not load keys from the selected file."));
+            }
         }
     }
     else if (command == "install-offer" && phase == FirmwareInstaller::Phase::Idle && !m_game.empty())

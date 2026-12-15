@@ -79,6 +79,14 @@ LoaderFileType AppLoader_NSP::IdentifyType(const FileSys::VirtualFile & nsp_file
         {
             return LoaderFileType::NSP;
         }
+        LOG_WARNING(Loader, "NSP {} has no usable program (program_id={:016X}, program_nca={}, status={})",
+                    nsp_file->GetName(), program_id, program_nca != nullptr,
+                    program_nca != nullptr ? static_cast<int>(program_nca->GetStatus()) : -1);
+    }
+    else
+    {
+        LOG_WARNING(Loader, "NSP {} failed to parse (status={})", nsp_file->GetName(),
+                    static_cast<int>(nsp.GetStatus()));
     }
     return LoaderFileType::Error;
 }

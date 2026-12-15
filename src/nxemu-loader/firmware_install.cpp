@@ -1,4 +1,5 @@
 #include "firmware_install.h"
+#include "core/crypto/key_manager.h"
 #include "core/file_sys/card_image.h"
 #include "core/file_sys/partition_filesystem.h"
 #include "core/file_sys/vfs/vfs_nx.h"
@@ -89,6 +90,10 @@ constexpr size_t kNcaHeaderSize = 0xC00;
 bool CheckDecrypted(std::string_view name, const uint8_t * start)
 {
     if (std::equal(start + kNcaMagicOffset, start + kNcaHeaderStart, "DNCA"))
+    {
+        return true;
+    }
+    if (Core::Crypto::KeyManager::Instance().AreKeysLoaded())
     {
         return true;
     }
@@ -582,6 +587,34 @@ FirmwareInstall::Result FirmwareInstall::Install(const std::filesystem::path & s
     {
         LOG_ERROR(Core, "Firmware install: {}", exception.what());
         return {FirmwareInstallStatus::CopyFailed, {}};
+    }
+}
+
+void FirmwareInstall::TryAutoDetectEdenFirmware(const FileSys::VirtualFilesystem & vfs, ::FileSystemController & fs_controller)
+{
+    Version installed{};
+    if (ReadInstalledVersion(fs_controller, installed))
+    {
+        return;
+    }
+
+#ifdef _WIN32
+    const std::filesystem::path eden_registered =
+        Common::FS::GetAppDataRoamingDirectory() / "eden" / "nand" / "system" / "Contents" / "registered";
+#else
+    const std::filesystem::path eden_registered =
+        Common::FS::GetDataDirectory("XDG_DATA_HOME") / "eden" / "nand" / "system" / "Contents" / "registered";
+#endif
+
+    if (!Common::FS::IsDir(eden_registered))
+    {
+        return;
+    }
+
+    const Result result = Install(eden_registered, vfs, fs_controller, nullptr);
+    if (result.status == FirmwareInstallStatus::Installed)
+    {
+        LOG_INFO(Core, "Auto-detected and installed Eden firmware '{}'", result.version);
     }
 }
 

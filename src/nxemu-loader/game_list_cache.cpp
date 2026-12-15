@@ -31,7 +31,7 @@ extern IModuleSettings * g_settings;
 namespace
 {
 constexpr uint32_t CacheMagic = 0x4C47584E; // "NXGL"
-constexpr uint32_t CacheVersion = 6; // Add-on directories are no longer cached.
+constexpr uint32_t CacheVersion = 8; // Refresh cache after NCA3 magic fix.
 constexpr const char * CacheFileName = "game_list.bin";
 
 std::string GetLowerExtension(const std::string & path)
@@ -43,12 +43,12 @@ std::string GetLowerExtension(const std::string & path)
 
 bool IsGameExtension(const std::string & ext)
 {
-    return ext == "dxci" || ext == "dnsp" || ext == "nx" || ext == "nro";
+    return ext == "xci" || ext == "dxci" || ext == "nsp" || ext == "dnsp" || ext == "nx" || ext == "nro";
 }
 
 bool IsAddOnExtension(const std::string & ext)
 {
-    return ext == "dxci" || ext == "dnsp" || ext == "nca";
+    return ext == "xci" || ext == "dxci" || ext == "nsp" || ext == "dnsp" || ext == "nca";
 }
 
 bool IsUpdateDisabled(const std::vector<std::string> & disabled, uint32_t version)
@@ -1223,11 +1223,11 @@ GameListCache::AddOnEntries GameListCache::ReadAddOnEntries(const std::string & 
     };
 
     const std::string ext = GetLowerExtension(path);
-    if (ext == "dnsp")
+    if (ext == "nsp" || ext == "dnsp")
     {
         addNsp(FileSys::NSP(file));
     }
-    else if (ext == "dxci")
+    else if (ext == "xci" || ext == "dxci")
     {
         const FileSys::XCI xci(file);
         if (xci.GetStatus() == LoaderResultStatus::Success)
@@ -1351,11 +1351,11 @@ void GameListCache::ReadUpdateMetadata(const UpdateCandidate & candidate, uint64
 
     std::shared_ptr<FileSys::NCA> control;
     const std::string ext = GetLowerExtension(*candidate.path);
-    if (ext == "dnsp")
+    if (ext == "nsp" || ext == "dnsp")
     {
         control = FileSys::NSP(file).GetNCA(updateTitleId, LoaderContentRecordType::Control, LoaderTitleType::Update);
     }
-    else if (ext == "dxci")
+    else if (ext == "xci" || ext == "dxci")
     {
         const FileSys::XCI xci(file);
         const std::shared_ptr<FileSys::NSP> nsp = xci.GetStatus() == LoaderResultStatus::Success ? xci.GetSecurePartitionNSP() : nullptr;

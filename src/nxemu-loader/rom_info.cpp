@@ -108,11 +108,11 @@ void RegisterMatchingAddOnEntriesFromFile(FileSys::VirtualFile file,
     }
 
     const std::string ext = ToLowerAscii(file->GetExtension());
-    if (ext == "dnsp")
+    if (ext == "nsp" || ext == "dnsp")
     {
         RegisterMatchingAddOnEntriesFromNsp(FileSys::NSP(file, 0, 0, base_program_id), base_program_id, provider);
     }
-    else if (ext == "dxci")
+    else if (ext == "xci" || ext == "dxci")
     {
         const FileSys::XCI xci(file, 0, 0, base_program_id);
         if (xci.GetStatus() == LoaderResultStatus::Success)
@@ -171,7 +171,7 @@ std::set<std::string> RegisterSiblingAddOnEntries(uint64_t program_id, const Fil
         }
 
         const std::string ext = ToLowerAscii(sibling->GetExtension());
-        if (ext != "dnsp" && ext != "dxci" && ext != "nca")
+        if (ext != "nsp" && ext != "dnsp" && ext != "xci" && ext != "dxci" && ext != "nca")
         {
             continue;
         }

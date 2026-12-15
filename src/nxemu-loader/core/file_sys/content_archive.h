@@ -15,6 +15,10 @@
 #include "core/file_sys/vfs/vfs.h"
 #include <nxemu-module-spec/system_loader.h>
 
+namespace Core::Crypto {
+class KeyManager;
+}
+
 namespace FileSys {
 
 class NcaReader;
@@ -114,6 +118,7 @@ private:
     bool is_update = false;
 
     std::shared_ptr<NcaReader> reader;
+    const Core::Crypto::KeyManager& keys;
 };
 
 } // namespace FileSys

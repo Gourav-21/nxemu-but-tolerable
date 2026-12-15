@@ -56,6 +56,9 @@ LoaderFileType AppLoader_XCI::IdentifyType(const FileSys::VirtualFile & xci_file
     {
         return LoaderFileType::XCI;
     }
+    LOG_WARNING(Loader, "XCI {} failed IdentifyType (xci_status={}, program_nca={}, nca_status={})",
+                xci_file->GetName(), static_cast<int>(xci.GetStatus()), program_nca != nullptr,
+                program_nca != nullptr ? static_cast<int>(program_nca->GetStatus()) : -1);
     return LoaderFileType::Error;
 }
 

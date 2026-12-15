@@ -22,11 +22,76 @@ struct NcaCryptoConfiguration;
 using KeyGenerationFunction = void (*)(void * dst_key, size_t dst_key_size, const void * src_key, size_t src_key_size, s32 key_type);
 using VerifySign1Function = bool (*)(const void * sig, size_t sig_size, const void * data, size_t data_size, u8 generation);
 
+struct NcaCryptoConfiguration
+{
+    static constexpr size_t Rsa2048KeyModulusSize = 2048 / 8;
+    static constexpr size_t Rsa2048KeyPublicExponentSize = 3;
+    static constexpr size_t Rsa2048KeyPrivateExponentSize = Rsa2048KeyModulusSize;
+
+    static constexpr size_t Aes128KeySize = 128 / 8;
+
+    static constexpr size_t Header1SignatureKeyGenerationMax = 1;
+
+    static constexpr s32 KeyAreaEncryptionKeyIndexCount = 3;
+    static constexpr s32 HeaderEncryptionKeyCount = 2;
+
+    static constexpr u8 KeyAreaEncryptionKeyIndexZeroKey = 0xFF;
+
+    static constexpr size_t KeyGenerationMax = 32;
+
+    std::array<const u8 *, Header1SignatureKeyGenerationMax + 1> header_1_sign_key_moduli;
+    std::array<u8, Rsa2048KeyPublicExponentSize> header_1_sign_key_public_exponent;
+    std::array<std::array<u8, Aes128KeySize>, KeyAreaEncryptionKeyIndexCount> key_area_encryption_key_source;
+    std::array<u8, Aes128KeySize> header_encryption_key_source;
+    std::array<std::array<u8, Aes128KeySize>, HeaderEncryptionKeyCount> header_encrypted_encryption_keys;
+    KeyGenerationFunction generate_key;
+    VerifySign1Function verify_sign1;
+    bool is_plaintext_header_available;
+    bool is_available_sw_key;
+};
+static_assert(std::is_trivially_default_constructible_v<NcaCryptoConfiguration> && std::is_trivially_copyable_v<NcaCryptoConfiguration>);
+
 struct NcaCompressionConfiguration
 {
     GetDecompressorFunction get_decompressor;
 };
 static_assert(std::is_trivial_v<NcaCompressionConfiguration>);
+
+constexpr inline s32 KeyAreaEncryptionKeyCount =
+    NcaCryptoConfiguration::KeyAreaEncryptionKeyIndexCount *
+    NcaCryptoConfiguration::KeyGenerationMax;
+
+enum class KeyType : s32
+{
+    ZeroKey = -2,
+    InvalidKey = -1,
+    NcaHeaderKey1 = KeyAreaEncryptionKeyCount + 0,
+    NcaHeaderKey2 = KeyAreaEncryptionKeyCount + 1,
+    NcaExternalKey = KeyAreaEncryptionKeyCount + 2,
+    SaveDataDeviceUniqueMac = KeyAreaEncryptionKeyCount + 3,
+    SaveDataSeedUniqueMac = KeyAreaEncryptionKeyCount + 4,
+    SaveDataTransferMac = KeyAreaEncryptionKeyCount + 5,
+};
+
+constexpr inline bool IsInvalidKeyTypeValue(s32 key_type)
+{
+    return key_type < 0;
+}
+
+constexpr inline s32 GetKeyTypeValue(u8 key_index, u8 key_generation)
+{
+    if (key_index == NcaCryptoConfiguration::KeyAreaEncryptionKeyIndexZeroKey)
+    {
+        return static_cast<s32>(KeyType::ZeroKey);
+    }
+
+    if (key_index >= NcaCryptoConfiguration::KeyAreaEncryptionKeyIndexCount)
+    {
+        return static_cast<s32>(KeyType::InvalidKey);
+    }
+
+    return NcaCryptoConfiguration::KeyAreaEncryptionKeyIndexCount * key_generation + key_index;
+}
 
 class NcaReader
 {
@@ -37,6 +102,7 @@ public:
     NcaReader();
     ~NcaReader();
 
+    Result Initialize(VirtualFile base_storage, const NcaCryptoConfiguration & crypto_cfg, const NcaCompressionConfiguration & compression_cfg);
     Result Initialize(VirtualFile base_storage, const NcaCompressionConfiguration & compression_cfg);
 
     VirtualFile GetSharedBodyStorage();
@@ -60,10 +126,17 @@ public:
     uint64_t GetFsEndOffset(s32 index) const;
     uint64_t GetFsSize(s32 index) const;
     void GetEncryptedKey(void * dst, size_t size) const;
+    const void * GetDecryptionKey(s32 index) const;
+    bool HasValidInternalKey() const;
+    bool HasInternalDecryptionKeyForAesHw() const;
     bool IsSoftwareAesPrioritized() const;
     void PrioritizeSoftwareAes();
     bool IsAvailableSwKey() const;
+    bool HasExternalDecryptionKey() const;
+    const void * GetExternalDecryptionKey() const;
+    void SetExternalDecryptionKey(const void * src, size_t size);
     void GetRawData(void * dst, size_t dst_size) const;
+    NcaHeader::EncryptionType GetEncryptionType() const;
     Result ReadHeader(NcaFsHeader * dst, s32 index) const;
 
     GetDecompressorFunction GetDecompressor() const;
@@ -74,10 +147,13 @@ public:
 
 private:
     NcaHeader m_header;
+    std::array<std::array<u8, NcaCryptoConfiguration::Aes128KeySize>, NcaHeader::DecryptionKey_Count> m_decryption_keys;
     VirtualFile m_body_storage;
     VirtualFile m_header_storage;
+    std::array<u8, NcaCryptoConfiguration::Aes128KeySize> m_external_decryption_key;
     bool m_is_software_aes_prioritized;
     bool m_is_available_sw_key;
+    NcaHeader::EncryptionType m_header_encryption_type;
     bool m_is_header_sign1_signature_valid;
     GetDecompressorFunction m_get_decompressor;
 };
@@ -209,6 +285,8 @@ private:
     Result OpenStorageImpl(VirtualFile * out, NcaFsHeaderReader * out_header_reader, s32 fs_index, StorageContext * ctx);
     Result OpenIndirectableStorageAsOriginal(VirtualFile * out, const NcaFsHeaderReader * header_reader, StorageContext * ctx);
     Result CreateBodySubStorage(VirtualFile * out, s64 offset, s64 size);
+    Result CreateAesCtrStorage(VirtualFile * out, VirtualFile base_storage, s64 offset, const NcaAesCtrUpperIv & upper_iv, AlignmentStorageRequirement alignment_storage_requirement);
+    Result CreateAesXtsStorage(VirtualFile * out, VirtualFile base_storage, s64 offset);
     Result CreateSparseStorageMetaStorage(VirtualFile * out, VirtualFile base_storage, s64 offset, const NcaAesCtrUpperIv & upper_iv, const NcaSparseInfo & sparse_info);
     Result CreateSparseStorageCore(std::shared_ptr<SparseStorage> * out, VirtualFile base_storage, s64 base_size, VirtualFile meta_storage, const NcaSparseInfo & sparse_info, bool external_info);
     Result CreateSparseStorage(VirtualFile * out, s64 * out_fs_data_offset, std::shared_ptr<SparseStorage> * out_sparse_storage, VirtualFile * out_meta_storage, s32 index, const NcaAesCtrUpperIv & upper_iv, const NcaSparseInfo & sparse_info);

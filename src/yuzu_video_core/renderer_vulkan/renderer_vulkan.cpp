@@ -1,4 +1,4 @@
-﻿// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
+// SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -134,7 +134,6 @@ try :
         turbo_mode.emplace(display.GetInstance(), display.GetDispatch());
         scheduler.RegisterOnSubmit([this] { turbo_mode->QueueSubmitted(); });
     }
-    InitializeWatermark();
     Report();
 }
 catch (const vk::Exception & exception)
@@ -152,7 +151,6 @@ RendererVulkan::~RendererVulkan()
         std::scoped_lock lock{device.QueueMutex()};
         void(device.GetLogical().WaitIdle());
     }
-    CleanupWatermark();
 }
 
 void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebuffers)
@@ -194,10 +192,6 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
                                render_window.GetFramebufferLayout(),
                                std::max<std::size_t>(swapchain.GetImageCount(), 1),
                                swapchain.GetImageViewFormat());
-    if (wm.show)
-    {
-        RenderWatermark(*frame);
-    }
     frame->frame_interval_ns = framebuffers.front().frame_interval_ns;
     scheduler.Flush(*frame->render_ready, nullptr,
                     std::chrono::nanoseconds{frame->frame_interval_ns});
