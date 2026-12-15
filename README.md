@@ -1,7 +1,13 @@
-# NxEmu
+# NxEmu but tolerable
 
-NxEmu is a free, open-source Nintendo Switch emulator for Windows, Linux and macOS, written in C++.
+> **Note:** This is a fork of [NxEmu](https://github.com/N3xoX1/nxemu). All credit for NxEmu goes to its original creator ([N3xoX1](https://github.com/N3xoX1)) and the upstream NxEmu contributors (with decryption support adapted from [Eden](https://github.com/eden-emulator/eden) and no ingame watermark).
 
+
+
+
+
+
+# Original readme of nxEmu 
 ## Installation
 
 The latest stable releases are available [here](https://www.nxemu.com/downloads.html).
