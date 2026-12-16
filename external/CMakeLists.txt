@@ -256,6 +256,9 @@ if (NOT TARGET Opus::opus)
         endif()
     endif()
     add_subdirectory(opus)
+    if (ANDROID)
+        target_compile_options(opus PRIVATE -fno-lto -fvisibility=hidden)
+    endif()
     if (APPLE AND ARCHITECTURE_arm64)
         # Opus also guards NEON declarations with MAY_HAVE, even when presumed.
         target_compile_definitions(opus PRIVATE

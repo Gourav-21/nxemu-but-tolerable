@@ -9,6 +9,7 @@ import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.util.Log
 import android.text.Editable
 import android.text.InputType
@@ -33,6 +34,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONArray
+import java.io.File
 import org.json.JSONObject
 import org.nxemu.NXUISetting
 import org.nxemu.NativeLibrary
@@ -131,6 +133,50 @@ open class MainActivity : ComponentActivity() {
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         uri?.let { firmware.install(it.toString()) }
+    }
+
+    private val installKeysFile = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) {
+            return@registerForActivityResult
+        }
+        Thread({
+            var loaded = false
+            var displayName = "prod.keys"
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                    }
+                }
+            }
+            val safeName = if (displayName.equals("title.keys", ignoreCase = true)) "title.keys" else "prod.keys"
+            val tempFile = File(cacheDir, safeName)
+            try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                loaded = NativeLibrary.installKeys(tempFile.absolutePath)
+            } catch (_: Exception) {
+                loaded = false
+            } finally {
+                tempFile.delete()
+            }
+            runOnUiThread {
+                if (isDestroyed) {
+                    return@runOnUiThread
+                }
+                val status = NativeLibrary.getKeysStatus()
+                Toast.makeText(
+                    this,
+                    if (loaded && status.isNotEmpty()) status else tr("Could not load keys from the selected file."),
+                    Toast.LENGTH_LONG
+                ).show()
+                dispatchUiEvent("firmware", "")
+            }
+        }, "KeysInstall").start()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -472,6 +518,12 @@ open class MainActivity : ComponentActivity() {
             installFirmwareFile.launch(arrayOf("*/*"))
         }
     }
+
+    fun installKeys() {
+        installKeysFile.launch(arrayOf("*/*"))
+    }
+
+    fun keysStatus(): String = NativeLibrary.getKeysStatus()
 
     fun firmwareVersion(): String =
         if (firmware.busy) "" else NativeLibrary.getFirmwareVersion().let { if (it == "N/A") "" else it }

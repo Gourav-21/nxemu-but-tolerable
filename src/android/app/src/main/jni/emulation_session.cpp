@@ -832,6 +832,28 @@ FirmwareInstallStatus EmulationSession::InstallFirmware(const std::string & path
     return m_system_modules->Modules().Systemloader().InstallFirmwarePackage(path.c_str(), &observer, version, sizeof(version));
 }
 
+bool EmulationSession::InstallKeys(const std::string & path)
+{
+    std::lock_guard lock(m_mutex);
+    if (!m_system_modules || !m_system_modules->IsValid())
+    {
+        return false;
+    }
+    return m_system_modules->Modules().Systemloader().InstallKeysFile(path.c_str());
+}
+
+std::string EmulationSession::GetKeysStatus()
+{
+    std::lock_guard lock(m_mutex);
+    if (!m_system_modules || !m_system_modules->IsValid())
+    {
+        return {};
+    }
+    char status[64]{};
+    const uint32_t length = m_system_modules->Modules().Systemloader().GetKeysStatus(status, sizeof(status));
+    return std::string(status, length);
+}
+
 IInputHost * EmulationSession::RunningInputHostLocked()
 {
     if (!m_system_modules || !m_system_modules->IsValid())

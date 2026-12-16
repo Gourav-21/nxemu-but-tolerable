@@ -156,11 +156,11 @@ class FirmwareInstallFlow(
         )
         STATUS_NOT_FIRMWARE -> Pair(
             tr("No firmware found there"),
-            tr("Choose a firmware .zip archive, a firmware .dnsp, or a .dxci game card image that carries an update."),
+            tr("Choose a firmware .zip archive, a firmware .nsp/.dnsp, or a .xci/.dxci game card image that carries an update."),
         )
         STATUS_ENCRYPTED -> Pair(
             tr("This firmware is encrypted"),
-            tr("NXEmu installs decrypted firmware only. Decrypt it first, then install it again."),
+            tr("Select your prod.keys file first, or decrypt the firmware before installing."),
         )
         STATUS_STORAGE_UNAVAILABLE -> Pair(
             tr("The console's storage cannot be written"),

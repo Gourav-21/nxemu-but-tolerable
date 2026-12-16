@@ -100,6 +100,8 @@ object NativeLibrary {
     external fun getGameCardFirmwareUpdate(path: String): String
 
     external fun installFirmware(path: String, listener: FirmwareInstallListener): Int
+    external fun installKeys(path: String): Boolean
+    external fun getKeysStatus(): String
 
     interface FirmwareInstallListener {
         fun onProgress(stage: Int, done: Long, total: Long): Boolean

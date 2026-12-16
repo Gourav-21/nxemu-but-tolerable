@@ -1032,7 +1032,41 @@ bool Systemloader::InstallKeysFile(const char * utf8_path)
 
     Common::FS::SetYuzuPath(Common::FS::YuzuPath::KeysDir, keys_dir);
     Core::Crypto::KeyManager::Instance().ReloadKeys();
-    return Core::Crypto::KeyManager::Instance().AreKeysLoaded();
+    std::filesystem::remove(Common::FS::GetYuzuPath(Common::FS::YuzuPath::CacheDir) / "game_list.bin", ec);
+    return Core::Crypto::KeyManager::Instance().AreKeysLoaded() ||
+           (std::string_view(target_name) == "title.keys" && Core::Crypto::KeyManager::KeyFileExists(true));
+}
+
+uint32_t Systemloader::GetKeysStatus(char * buffer, uint32_t buffer_size) const
+{
+    if (buffer == nullptr || buffer_size == 0)
+    {
+        return 0;
+    }
+    buffer[0] = '\0';
+    const bool has_prod = Core::Crypto::KeyManager::Instance().AreKeysLoaded();
+    const bool has_title = Core::Crypto::KeyManager::KeyFileExists(true);
+    std::string status;
+    if (has_prod && has_title)
+    {
+        status = "Selected (prod + title)";
+    }
+    else if (has_prod)
+    {
+        status = "Selected (prod) - tap to also select title.keys";
+    }
+    else if (has_title)
+    {
+        status = "Selected (title) - prod.keys required";
+    }
+    if (status.empty())
+    {
+        return 0;
+    }
+    const uint32_t length = static_cast<uint32_t>(std::min(status.size(), static_cast<size_t>(buffer_size - 1)));
+    std::memcpy(buffer, status.data(), length);
+    buffer[length] = '\0';
+    return length;
 }
 
 void Systemloader::GetBackingReadTraffic(StorageReadTraffic* out) const {

@@ -481,6 +481,8 @@ void UiActivity::RenderHub()
     {
         const std::string firmware = m_host.Request("firmwareVersion");
         AppendLink(Tr("Firmware"), firmware.empty() ? Tr("Not installed") : firmware, [this] { m_host.Request("installFirmware"); });
+        const std::string keysStatus = m_host.Request("keysStatus");
+        AppendLink(Tr("Keys"), keysStatus.empty() ? Tr("Select prod.keys or title.keys") : keysStatus, [this] { m_host.Request("installKeys"); });
     }
     if (coreSettings.debugSettingsEnabled)
     {
@@ -1032,7 +1034,7 @@ void UiActivity::RenderGameFolders()
     const std::vector<std::string> folders = UiUtil::ConfiguredFolders();
     if (folders.empty())
     {
-        AppendEmptyState(Tr("No folders yet"), Tr("Choose a folder that contains .nx, .nro, .dxci, or .dnsp files."), Tr("Add game folder"),
+        AppendEmptyState(Tr("No folders yet"), Tr("Choose a folder that contains .nx, .nro, .dxci, .dnsp, .xci, or .nsp files."), Tr("Add game folder"),
                          [this] { m_host.Request("addGameDirectory"); });
     }
     for (const std::string & uri : folders)
@@ -1117,7 +1119,7 @@ void UiActivity::RenderSetup()
         {
             m_body += "<div class=\"setup-folder\">" + UiUtil::Escape(UiUtil::FormatGameFolder(uri)) + "</div>";
         }
-        AppendLink(folders.empty() ? Tr("Add game folder") : Tr("Add another folder"), Tr("Games in .nx, .nro, .dxci or .dnsp format"),
+        AppendLink(folders.empty() ? Tr("Add game folder") : Tr("Add another folder"), Tr("Games in .nx, .nro, .dxci, .dnsp, .xci or .nsp format"),
                    [this] { m_host.Request("addGameDirectory"); });
         if (folders.empty())
         {

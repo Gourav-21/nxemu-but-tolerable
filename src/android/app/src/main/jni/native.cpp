@@ -307,6 +307,24 @@ Java_org_nxemu_NativeLibrary_installFirmware(JNIEnv * env, jclass /*clazz*/, jst
     return static_cast<jint>(EmulationSession::GetInstance().InstallFirmware(path, listener));
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_nxemu_NativeLibrary_installKeys(JNIEnv * env, jclass /*clazz*/, jstring j_path)
+{
+    const std::string path = JStringToUtf8(env, j_path);
+    if (path.empty())
+    {
+        return JNI_FALSE;
+    }
+    return EmulationSession::GetInstance().InstallKeys(path) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_nxemu_NativeLibrary_getKeysStatus(JNIEnv * env, jclass /*clazz*/)
+{
+    const std::string status = EmulationSession::GetInstance().GetKeysStatus();
+    return env->NewStringUTF(status.c_str());
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_nxemu_NativeLibrary_getAppVersion(JNIEnv * env, jclass /*clazz*/)
 {

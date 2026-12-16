@@ -77,6 +77,8 @@ public:
     std::string GetFirmwareVersion();
     std::string GetGameCardFirmwareUpdate(const std::string & path);
     FirmwareInstallStatus InstallFirmware(const std::string & path, IFirmwareInstallObserver & observer);
+    bool InstallKeys(const std::string & path);
+    std::string GetKeysStatus();
 
     void SetOverlayButton(int port, int button_id, bool pressed);
     void SetOverlayJoystick(int port, int stick_id, float x, float y);
