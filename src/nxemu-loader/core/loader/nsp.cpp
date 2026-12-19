@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "yuzu_common/common_types.h"
+#include "yuzu_common/logging/log.h"
 #include "core/core.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/control_metadata.h"
