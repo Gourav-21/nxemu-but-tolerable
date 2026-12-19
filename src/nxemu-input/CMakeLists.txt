@@ -25,6 +25,7 @@ set(NXEMU_INPUT_SOURCES
     motion_input.cpp
     motion_input.h
     switch_hid_types.h
+    threadsafe_queue.h
 )
 
 set(STRICT_CONVERSION_SOURCES
@@ -113,6 +114,7 @@ target_compile_definitions(nxemu-input PRIVATE
 
 target_link_libraries(nxemu-input PRIVATE
     yuzu_common
+    yuzu_module_setup
     common
     fmt::fmt
 )

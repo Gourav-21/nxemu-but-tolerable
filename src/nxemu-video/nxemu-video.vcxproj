@@ -27,11 +27,6 @@
     <TargetName Condition="'$(Configuration)'=='Debug'">nxemu-video_d</TargetName>
     <OutDir>$(SolutionDir)modules\$(Platform)\video\</OutDir>
   </PropertyGroup>
-  <ItemDefinitionGroup Condition="'$(NxGpuIr)'=='true'">
-    <ClCompile>
-      <PreprocessorDefinitions>NXEMU_GPU_IR=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
-  </ItemDefinitionGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <AdditionalIncludeDirectories>$(SolutionDir)external\boost;$(SolutionDir)external\fmt\include;$(SolutionDir)src\yuzu_video_core;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -42,13 +37,14 @@
     </PreBuildEvent>
     <Link>
       <AdditionalDependencies>libavcodec.lib;libavdevice.lib;libavfilter.lib;libavformat.lib;libavutil.lib;libswresample.lib;libswscale.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>$(SolutionDir)external\ffmpeg\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(SolutionDir)external\ffmpeg\lib\windows-x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <None Include="version.h.in" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\yuzu_common\module_setup.cpp" />
     <ClCompile Include="nxemu-video.cpp" />
     <ClCompile Include="render_window.cpp" />
     <ClCompile Include="video_manager.cpp" />

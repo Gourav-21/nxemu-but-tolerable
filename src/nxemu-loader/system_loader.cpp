@@ -1,6 +1,7 @@
 #include "system_loader.h"
 #include "core/loader/nx.h"
 #include "core/file_sys/vfs/backing_read_traffic.h"
+#include <nxemu-module-spec/cpu.h>
 #include <nxemu-module-spec/system_loader.h>
 #include "core/core.h"
 #include "core/crypto/key_manager.h"
@@ -44,6 +45,7 @@
 #include <yuzu_common/fs/fs.h>
 #include <yuzu_common/fs/filesystem_interfaces.h>
 #include <yuzu_common/fs/fs_util.h>
+#include <yuzu_common/logging/log.h>
 
 extern IModuleSettings * g_settings;
 extern IModuleNotification * g_notify;
@@ -139,6 +141,7 @@ struct Systemloader::Impl
         std::string fileName;
         std::string title;
         std::vector<uint8_t> nacpData;
+        std::string displayVersion;
         uint32_t version = 0;
         int32_t mainThreadPriority = 0;
         uint64_t mainThreadStackSize = 0;
@@ -464,10 +467,12 @@ bool Systemloader::PrepareRom(const char * fileName, uint64_t program_id, int32_
         return false;
     }
     std::vector<u8> nacp_data;
+    std::string display_version;
     FileSys::NACP nacp;
     if (app_loader->ReadControlData(nacp) == LoaderResultStatus::Success)
     {
         nacp_data = nacp.GetRawBytes();
+        display_version = nacp.GetVersionString();
     }
     else
     {
@@ -480,6 +485,7 @@ bool Systemloader::PrepareRom(const char * fileName, uint64_t program_id, int32_
     impl->m_preparedRom->fileName = fileName;
     impl->m_preparedRom->title = std::move(title);
     impl->m_preparedRom->nacpData = std::move(nacp_data);
+    impl->m_preparedRom->displayVersion = std::move(display_version);
     impl->m_preparedRom->version = impl->NxLoader() != nullptr ? impl->NxLoader()->SelectedVersion() : pm.GetGameVersion().value_or(0);
     impl->m_preparedRom->mainThreadPriority = load_parameters->main_thread_priority;
     impl->m_preparedRom->mainThreadStackSize = load_parameters->main_thread_stack_size;
@@ -523,6 +529,7 @@ bool Systemloader::StartPreparedRom()
     }
 
     g_settings->SetInt(NXCoreSetting::GameLoadResult, (int32_t)LoaderResultStatus::Success);
+    impl->m_modules.Cpu().SetApplication(impl->m_titleID, prepared->displayVersion.c_str());
     impl->m_modules.OperatingSystem().StartApplicationProcess(prepared->mainThreadPriority, prepared->mainThreadStackSize, prepared->version, baseGameStorageId, updateStorageId, prepared->nacpData.data(), (uint32_t)prepared->nacpData.size());
     return true;
 }

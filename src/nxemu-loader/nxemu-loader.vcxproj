@@ -39,7 +39,7 @@
       <Command>"$(SolutionDir)src\script\update_version.cmd" "$(Configuration)" "$(Platform)" "$(SolutionDir)src\nxemu-loader\version.h.in" "$(SolutionDir)src\nxemu-loader\version.h"</Command>
     </PreBuildEvent>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(SolutionDir)external\zstd\lib;$(SolutionDir)external\boost;$(SolutionDir)external\fmt\include;$(SolutionDir)src\3rd_party\nx_tzdb\include;$(SolutionDir)external\zlib;$(SolutionDir)external\zlib\contrib\minizip;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)src\3rd_party\lz4;$(SolutionDir)external\zstd\lib;$(SolutionDir)external\boost;$(SolutionDir)external\fmt\include;$(SolutionDir)src\3rd_party\nx_tzdb\include;$(SolutionDir)external\zlib;$(SolutionDir)external\zlib\contrib\minizip;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -52,6 +52,8 @@
     <ClInclude Include="core\crypto\encryption_layer.h" />
     <ClInclude Include="core\crypto\key_manager.h" />
     <ClInclude Include="core\crypto\xts_encryption_layer.h" />
+    <ClInclude Include="core\lz4_compression.h" />
+    <ClInclude Include="core\zbic_compression.h" />
     <ClInclude Include="core\file_sys\bis_factory.h" />
     <ClInclude Include="core\file_sys\card_image.h" />
     <ClInclude Include="core\file_sys\code_mods.h" />
@@ -155,6 +157,10 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="core\core.cpp" />
+    <ClCompile Include="core\lz4_compression.cpp" />
+    <ClCompile Include="core\zbic_compression.cpp">
+      <AdditionalIncludeDirectories>$(SolutionDir)external\zbic\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <ClCompile Include="core\file_sys\bis_factory.cpp" />
     <ClCompile Include="core\file_sys\card_image.cpp" />
     <ClCompile Include="core\file_sys\content_archive.cpp" />
@@ -238,6 +244,7 @@
     <ClCompile Include="firmware_install.cpp" />
     <ClCompile Include="firmware_zip.cpp" />
     <ClCompile Include="loader_settings.cpp" />
+    <ClCompile Include="..\yuzu_common\module_setup.cpp" />
     <ClCompile Include="nxemu-loader.cpp" />
     <ClCompile Include="game_list_cache.cpp" />
     <ClCompile Include="rom_info.cpp" />

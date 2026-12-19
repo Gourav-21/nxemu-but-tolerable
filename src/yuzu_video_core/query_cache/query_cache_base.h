@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <utility>
 
-#include "yuzu_common/yuzu_assert.h"
+#include "common/asserts.h"
 #include "yuzu_common/bit_field.h"
 #include "yuzu_common/common_types.h"
 #include "yuzu_video_core/coherence/manager.h"
@@ -151,6 +151,10 @@ protected:
     void TrackActiveAsyncPagesLocked(VAddr addr, u64 size, s32 delta);
     bool IsQueryDirty(QueryLocation location);
     bool SemiFlushQueryDirty(QueryLocation location);
+    /// Writes the newest report when its value is known and it replaces every other entry.
+    /// Requires cache_mutex.
+    template <typename Entries>
+    bool ReplaceOlderResults(QueryLocation newest, const Entries& entries, VAddr addr, size_t size);
     void RequestGuestHostSync();
     void UnregisterPending();
     void UpdateProtectedResult(VAddr addr, u64 size, s32 delta);

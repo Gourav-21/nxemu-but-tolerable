@@ -202,6 +202,24 @@
                     </div>
                     <select id="memory" class="short" />
                   </div>
+                  <div class="row">
+                    <div class="row-texts">
+                      <div class="row-label">AOT compilation</div>
+                      <div class="row-text">Compiles frequently used code in the background.</div>
+                    </div>
+                    <div id="aot-tier" class="switch" data-command="toggle:aot-tier">
+                      <div class="switch-knob" />
+                    </div>
+                  </div>
+                  <div class="row">
+                    <div class="row-texts">
+                      <div class="row-label">CPU HLE</div>
+                      <div class="row-text">Uses native functions to speed up AOT code.</div>
+                    </div>
+                    <div id="aot-hle" class="switch" data-command="toggle:aot-hle">
+                      <div class="switch-knob" />
+                    </div>
+                  </div>
                 </div>
                 <div class="card">
                   <div class="card-title" data-upper=""><img src="images/bolt.png" />
@@ -966,6 +984,15 @@
                       <div class="row-text">The log is also written as it comes.</div>
                     </div>
                     <div id="log-console" class="switch" data-command="toggle:log-console">
+                      <div class="switch-knob" />
+                    </div>
+                  </div>
+                  <div class="row">
+                    <div class="row-texts">
+                      <div class="row-label">Stop on failed asserts</div>
+                      <div class="row-text">Flushes the log and breaks into the debugger at the first failed assert. Without a debugger the emulator closes.</div>
+                    </div>
+                    <div id="debug-asserts" class="switch" data-command="toggle:debug-asserts">
                       <div class="switch-knob" />
                     </div>
                   </div>

@@ -9,7 +9,7 @@
 #include "video_settings.h"
 #include "yuzu_common/cityhash.h"
 #include "yuzu_common/logging/log.h"
-#include "yuzu_common/yuzu_assert.h"
+#include "common/asserts.h"
 #include "yuzu_common/alignment.h"
 #include "yuzu_video_core/engines/engine_upload.h"
 #include "yuzu_video_core/engines/fermi_2d.h"
@@ -22,7 +22,7 @@
 #include "yuzu_video_core/memory_manager.h"
 #include "yuzu_video_core/rasterizer_interface.h"
 #if defined(__ANDROID__) && defined(NXEMU_ENABLE_ANDROID_GPU_THREAD_ADPF)
-#include "yuzu_common/android/performance_hint.h"
+#include "yuzu_video_core/android/performance_hint.h"
 #endif
 
 namespace Tegra

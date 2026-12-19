@@ -9,7 +9,6 @@ namespace Shader {
 
 struct Profile {
     u32 supported_spirv{0x00010000};
-    bool unified_descriptor_binding{};
     bool support_descriptor_aliasing{};
     bool support_sampled_image_array_nonuniform_indexing{};
     bool support_uniform_texel_buffer_array_nonuniform_indexing{};
@@ -32,6 +31,8 @@ struct Profile {
     bool support_fp16_signed_zero_nan_preserve{};
     bool support_fp32_signed_zero_nan_preserve{};
     bool support_fp64_signed_zero_nan_preserve{};
+    /// The device reports VK_KHR_workgroup_memory_explicit_layout. Whether shared memory is laid
+    /// out explicitly also depends on the SPIR-V version: see SupportsExplicitWorkgroupLayout().
     bool support_explicit_workgroup_layout{};
     bool support_vote{};
     /// Subgroup built-ins and operations are usable before the fragment stage
@@ -117,6 +118,13 @@ struct Profile {
 
     bool SupportsUniformBufferDescriptorAliasing() const {
         return support_descriptor_aliasing && !disable_uniform_buffer_descriptor_aliasing;
+    }
+
+    /// Shared memory is laid out with SPV_KHR_workgroup_memory_explicit_layout, which requires
+    /// SPIR-V 1.4. Its Vulkan extension does not: a Vulkan 1.1 device can report it without
+    /// VK_KHR_spirv_1_4.
+    bool SupportsExplicitWorkgroupLayout() const {
+        return support_explicit_workgroup_layout && supported_spirv >= 0x00010400;
     }
 };
 

@@ -22,14 +22,8 @@
     <Filter Include="Source Files\fs">
       <UniqueIdentifier>{46491a59-c1f1-4a09-81ab-82f08448339b}</UniqueIdentifier>
     </Filter>
-    <Filter Include="Source Files\windows">
-      <UniqueIdentifier>{6a8500e6-9481-4dc2-bcb9-c3f534e11a03}</UniqueIdentifier>
-    </Filter>
     <Filter Include="Header Files\fs">
       <UniqueIdentifier>{cd6d24c3-bb5a-4586-b8c8-c24a7bd82276}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Header Files\windows">
-      <UniqueIdentifier>{4068ed8b-a3c3-442e-b2d7-70f1d415c504}</UniqueIdentifier>
     </Filter>
     <Filter Include="Header Files\x64">
       <UniqueIdentifier>{69486afa-3abc-49da-9f4b-fa67c478505f}</UniqueIdentifier>
@@ -87,25 +81,22 @@
     <ClInclude Include="fs\path_util.h">
       <Filter>Header Files\fs</Filter>
     </ClInclude>
-    <ClInclude Include="windows\timer_resolution.h">
-      <Filter>Header Files\windows</Filter>
-    </ClInclude>
     <ClInclude Include="address_space.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="alignment.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="atomic_ops.h">
+    <ClInclude Include="assert_format.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="module_setup.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="bit_cast.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="bit_field.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="bit_set.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="bit_util.h">
@@ -123,31 +114,16 @@
     <ClInclude Include="div_ceil.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="dynamic_library.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="error.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="expected.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="fiber.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="free_region_manager.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="guest_memory.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="heap_tracker.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="hex_util.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="host_memory.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="intrusive_list.h">
@@ -177,9 +153,6 @@
     <ClInclude Include="parent_of_member.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="point.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="polyfill_ranges.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -187,12 +160,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="quaternion.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="range_mutex.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="recursive_mutex.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="scope_exit.h">
@@ -214,12 +181,6 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="thread_worker.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="threadsafe_queue.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="time_zone.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="tiny_mt.h">
@@ -249,58 +210,16 @@
     <ClInclude Include="wall_clock.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="yuzu_assert.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="algorithm.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="cityhash.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="lru_cache.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="multi_level_page_table.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="x64\xbyak_abi.h">
-      <Filter>Header Files\x64</Filter>
-    </ClInclude>
-    <ClInclude Include="container_hash.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="range_map.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="range_sets.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="stream.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="x64\xbyak_util.h">
-      <Filter>Header Files\x64</Filter>
-    </ClInclude>
-    <ClInclude Include="hash.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="slot_vector.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="lz4_compression.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="stb.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="announce_multiplayer_room.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="socket_types.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="zbic_compression.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="zstd_compression.h">
@@ -318,19 +237,7 @@
     <ClInclude Include="interface_pointer_def.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="reader_writer_queue.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="atomic_helpers.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="ring_buffer.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="format.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="fixed_point.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="hardware_properties.h">
@@ -338,9 +245,6 @@
     </ClInclude>
     <ClInclude Include="fs\filesystem_interfaces.h">
       <Filter>Header Files\fs</Filter>
-    </ClInclude>
-    <ClInclude Include="android\performance_hint.h">
-      <Filter>Header Files\android</Filter>
     </ClInclude>
     <ClInclude Include="android\java_bridge.h">
       <Filter>Header Files\android</Filter>
@@ -352,9 +256,6 @@
       <Filter>Header Files\x64</Filter>
     </ClInclude>
     <ClInclude Include="x64\rdtsc.h">
-      <Filter>Header Files\x64</Filter>
-    </ClInclude>
-    <ClInclude Include="x64\cpu_wait.h">
       <Filter>Header Files\x64</Filter>
     </ClInclude>
     <ClInclude Include="uint128.h">
@@ -377,19 +278,7 @@
     <ClCompile Include="address_space.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="android\performance_hint.cpp">
-      <Filter>Source Files\android</Filter>
-    </ClCompile>
-    <ClCompile Include="dynamic_library.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="error.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="fiber.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="heap_tracker.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="hex_util.cpp">
@@ -408,9 +297,6 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="thread.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="time_zone.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="uuid.cpp">
@@ -434,31 +320,10 @@
     <ClCompile Include="fs\path_util.cpp">
       <Filter>Source Files\fs</Filter>
     </ClCompile>
-    <ClCompile Include="windows\timer_resolution.cpp">
-      <Filter>Source Files\windows</Filter>
-    </ClCompile>
-    <ClCompile Include="host_memory.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="yuzu_assert.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="cityhash.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="multi_level_page_table.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="stream.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="lz4_compression.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="stb.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="zbic_compression.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="zstd_compression.cpp">
@@ -477,9 +342,6 @@
       <Filter>Source Files\x64</Filter>
     </ClCompile>
     <ClCompile Include="x64\rdtsc.cpp">
-      <Filter>Source Files\x64</Filter>
-    </ClCompile>
-    <ClCompile Include="x64\cpu_wait.cpp">
       <Filter>Source Files\x64</Filter>
     </ClCompile>
   </ItemGroup>

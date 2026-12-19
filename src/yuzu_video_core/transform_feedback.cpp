@@ -3,15 +3,30 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <vector>
 
 #include "yuzu_common/alignment.h"
-#include "yuzu_common/yuzu_assert.h"
+#include "yuzu_common/assert_format.h"
 #include "yuzu_common/polyfill_ranges.h"
 #include "yuzu_shader_recompiler/shader_info.h"
 #include "yuzu_video_core/transform_feedback.h"
 
 namespace VideoCommon {
+
+void RefreshTransformFeedbackState(TransformFeedbackState& state,
+                                   const IR::TransformFeedbackBlock& block) {
+    std::ranges::transform(block.buffers, state.layouts.begin(),
+                           [](const IR::TransformFeedbackBlock::Buffer& buffer) {
+                               return TransformFeedbackState::Layout{
+                                   .stream = buffer.stream,
+                                   .varying_count = buffer.output_count,
+                                   .stride = buffer.stride,
+                               };
+                           });
+    static_assert(sizeof(state.varyings) == sizeof(block.outputs));
+    std::memcpy(&state.varyings, &block.outputs, sizeof(state.varyings));
+}
 
 std::pair<std::array<Shader::TransformFeedbackVarying, 256>, u32> MakeTransformFeedbackVaryings(
     const TransformFeedbackState& state) {

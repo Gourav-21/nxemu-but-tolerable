@@ -15,7 +15,7 @@
 #include "yuzu_video_core/pipeline_cache_store.h"
 #include <utility>
 
-#include "yuzu_common/yuzu_assert.h"
+#include "yuzu_common/assert_format.h"
 #include "yuzu_common/cityhash.h"
 #include "yuzu_common/common_types.h"
 #include "yuzu_common/div_ceil.h"
@@ -55,6 +55,16 @@ Shader::TexturePoolInfo GraphicsTexturePoolInfo(const Maxwell& regs) {
     return {
         .num_textures = num_textures,
         .num_samplers = linked ? num_textures : std::min(regs.tex_sampler.limit + 1U, 1U << 12),
+        .linked_samplers = linked,
+    };
+}
+
+Shader::TexturePoolInfo GraphicsTexturePoolInfo(const IR::ResourceTablesBlock& block) {
+    const u32 num_textures = std::min(block.last_image + 1U, 1U << 20);
+    const bool linked = block.linked_samplers != 0;
+    return {
+        .num_textures = num_textures,
+        .num_samplers = linked ? num_textures : std::min(block.last_sampler + 1U, 1U << 12),
         .linked_samplers = linked,
     };
 }

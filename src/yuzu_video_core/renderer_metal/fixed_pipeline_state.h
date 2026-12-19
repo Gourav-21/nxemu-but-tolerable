@@ -10,7 +10,7 @@
 #include "yuzu_common/bit_field.h"
 #include "yuzu_common/common_funcs.h"
 #include "yuzu_common/common_types.h"
-#include "yuzu_video_core/engines/maxwell_3d.h"
+#include "yuzu_video_core/ir/ir_types.h"
 #include "yuzu_video_core/metal_common/metal_wrapper.h"
 #include "yuzu_video_core/surface.h"
 
@@ -120,11 +120,10 @@ struct FixedPipelineState {
 };
 #pragma pack(pop)
 
-static_assert(sizeof(FixedPipelineState) < 800, "Keep the pipeline key small, it is compared per draw");
+static_assert(sizeof(FixedPipelineState) < 800,
+              "Keep the pipeline key small, it is compared per draw");
 static_assert(std::has_unique_object_representations_v<FixedPipelineState>,
               "FixedPipelineState must be flat so it can be hashed and compared bytewise");
-
-class Device;
 
 struct PipelineAttachments {
     std::array<MTL::PixelFormat, MAX_COLOR_ATTACHMENTS> formats{};
@@ -134,10 +133,24 @@ struct PipelineAttachments {
     bool assume_readable_depth_2d{};
 };
 
-[[nodiscard]] FixedPipelineState BuildFixedPipelineState(
-    const Device& device, const Tegra::Engines::Maxwell3D::Regs& regs,
-    Tegra::Engines::Maxwell3D::Regs::PrimitiveTopology draw_topology, bool has_geometry_stage,
-    const PipelineAttachments& attachments);
+/// The part of a draw that pipelines are made for
+struct PipelineBlocks {
+    const VideoCommon::IR::TargetsBlock& targets;
+    const VideoCommon::IR::RasterBlock& raster;
+    const VideoCommon::IR::DepthStencilBlock& depth_stencil;
+    const VideoCommon::IR::BlendBlock& blend;
+    const VideoCommon::IR::VertexInputBlock& vertex_input;
+    const VideoCommon::IR::VertexBuffersBlock& vertex_buffers;
+    VideoCommon::IR::Topology topology;
+    bool captures_outputs;
+    bool has_geometry_stage;
+};
+
+/// @param supports_d24s8 What Device::SupportsDepth24Stencil8 says: without it, D24 is
+///                       stored as D32F
+[[nodiscard]] FixedPipelineState BuildFixedPipelineState(bool supports_d24s8,
+                                                         const PipelineBlocks& blocks,
+                                                         const PipelineAttachments& attachments);
 
 struct DepthStencilState {
     struct StencilFace {

@@ -5,7 +5,7 @@
 
 #include "yuzu_common/nvdata.h"
 #include "yuzu_common/logging/log.h"
-#include "yuzu_common/yuzu_assert.h"
+#include "yuzu_common/assert_format.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/frame_step.h"
@@ -16,7 +16,7 @@
 #include <nxemu-module-spec/video.h>
 #ifdef __ANDROID__
 #include "os_settings.h"
-#include "yuzu_common/android/frame_interval.h"
+#include "core/hle/service/nvdrv/devices/frame_interval.h"
 #include <nxemu-video/video_settings_identifiers.h>
 
 extern IModuleSettings* g_settings;

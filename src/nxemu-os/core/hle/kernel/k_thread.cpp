@@ -9,11 +9,11 @@
 #include <optional>
 #include <vector>
 
-#include "yuzu_common/yuzu_assert.h"
+#include "yuzu_common/assert_format.h"
 #include "yuzu_common/bit_util.h"
 #include "yuzu_common/common_funcs.h"
 #include "yuzu_common/common_types.h"
-#include "yuzu_common/fiber.h"
+#include "core/fiber.h"
 #include "yuzu_common/logging/log.h"
 #include "core/core.h"
 #include "core/cpu_manager.h"

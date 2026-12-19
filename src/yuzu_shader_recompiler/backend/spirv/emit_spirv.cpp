@@ -15,6 +15,7 @@
 #include "yuzu_shader_recompiler/frontend/ir/basic_block.h"
 #include "yuzu_shader_recompiler/frontend/ir/modifiers.h"
 #include "yuzu_shader_recompiler/frontend/ir/program.h"
+#include "yuzu_common/logging/log.h"
 
 namespace Shader::Backend::SPIRV {
 namespace {
@@ -134,8 +135,7 @@ bool IsUntrackedWrite(IR::Opcode opcode) {
 /// Slots of written buffers in descriptor order, or zero when a store cannot be attributed
 u32 WriteTrackingSlots(const Profile& profile, const IR::Program& program) {
     const Info& info{program.info};
-    if (!profile.track_storage_writes || !profile.unified_descriptor_binding ||
-        program.stage != Stage::Compute) {
+    if (!profile.track_storage_writes || program.stage != Stage::Compute) {
         return 0;
     }
     // One slot per written descriptor: the host binds the elements of an array one by one
@@ -339,9 +339,6 @@ void Traverse(EmitContext& ctx, IR::Program& program) {
                 const Id pointer_type{ctx.TypePointer(spv::StorageClass::Private, ctx.U32[1])};
                 const Id safety_counter{ctx.AddGlobalVariable(
                     pointer_type, spv::StorageClass::Private, ctx.Const(0x2000u))};
-                if (ctx.profile.supported_spirv >= 0x00010400) {
-                    ctx.interfaces.push_back(safety_counter);
-                }
                 const Id old_counter{ctx.OpLoad(ctx.U32[1], safety_counter)};
                 const Id new_counter{ctx.OpISub(ctx.U32[1], old_counter, ctx.Const(1u))};
                 ctx.OpStore(safety_counter, new_counter);
@@ -404,7 +401,7 @@ spv::ExecutionMode ExecutionMode(TessSpacing spacing) {
 }
 
 void DefineEntryPoint(const IR::Program& program, EmitContext& ctx, Id main) {
-    const std::span interfaces(ctx.interfaces.data(), ctx.interfaces.size());
+    const std::span<const Id> interfaces{ctx.Interfaces()};
     spv::ExecutionModel execution_model{};
     switch (program.stage) {
     case Stage::Compute: {
@@ -612,6 +609,12 @@ void SetupCapabilities(const Profile& profile, const Info& info, EmitContext& ct
         }
         ctx.AddCapability(spv::Capability::ShaderNonUniform);
         ctx.AddCapability(spv::Capability::SampledImageArrayNonUniformIndexing);
+    }
+    if (ctx.uses_runtime_descriptor_array) {
+        if (profile.supported_spirv < 0x00010500) {
+            ctx.AddExtension("SPV_EXT_descriptor_indexing");
+        }
+        ctx.AddCapability(spv::Capability::RuntimeDescriptorArray);
     }
     if (ctx.uses_nonuniform_uniform_texel_buffer) {
         if (profile.supported_spirv < 0x00010500) {

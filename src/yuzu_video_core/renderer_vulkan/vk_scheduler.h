@@ -63,9 +63,16 @@ public:
     /// Requests to begin a renderpass.
     void RequestRenderpass(const Framebuffer* framebuffer, u32 color_scratch_mask = 0);
 
+    /// Requests a render pass that clears whole attachments as it begins, which spares tiled GPUs
+    /// the load of their contents. clear_bits are the RenderPassKey::clear_mask bits of `slot`,
+    /// Framebuffer's NUM_RT for depth. Returns false when the caller has to record the clear.
+    [[nodiscard]] bool RequestClearingRenderpass(const Framebuffer* framebuffer, u32 clear_bits,
+                                                 size_t slot, const VkClearValue& value);
+
     /// Requests the current execution context to be able to execute operations only allowed outside
-    /// of a renderpass.
-    void RequestOutsideRenderPassOperationContext();
+    /// of a renderpass. When a render pass is ended, `extra_src_stages` is folded into its
+    /// post-pass barrier; returns true when a render pass was ended.
+    bool RequestOutsideRenderPassOperationContext(VkPipelineStageFlags extra_src_stages = 0);
 
     [[nodiscard]] bool IsInsideRenderPass() const noexcept {
         return state.renderpass != VK_NULL_HANDLE;
@@ -80,8 +87,29 @@ public:
     /// Update the pipeline to the current execution context.
     bool UpdateGraphicsPipeline(GraphicsPipeline* pipeline);
 
+    [[nodiscard]] bool IsGraphicsPipelineBound(const GraphicsPipeline* pipeline) const noexcept {
+        return state.graphics_pipeline == pipeline;
+    }
+
+    /// All guest graphics layouts share set zero until command state is invalidated.
+    bool UpdateBindlessSet() noexcept {
+        const bool bind = !state.bindless_set_bound;
+        state.bindless_set_bound = true;
+        return bind;
+    }
+
     /// Update the rescaling state. Returns true if the state has to be updated.
     bool UpdateRescaling(bool is_rescaling);
+
+    /// Returns true when the graphics push constants differ from what is already recorded for
+    /// this layout in the current render pass.
+    bool UpdateGraphicsPushConstants(VkPipelineLayout layout, const void* data, u32 size);
+
+    /// Clears cached graphics push constants so the next draw records them unconditionally.
+    void InvalidateGraphicsPushConstants() noexcept {
+        state.push_constants_layout = nullptr;
+        state.push_constants_size = 0;
+    }
 
     /// Invalidates current command buffer state except for render passes
     void InvalidateState();
@@ -128,10 +156,66 @@ public:
         return record_epoch;
     }
 
-    /// Returns a value that changes each time a render pass ends and makes its attachment
-    /// writes visible to later reads.
+    /// Returns a value that changes each time attachment writes are made visible to later reads,
+    /// by the end of a render pass or by a color feedback barrier.
     [[nodiscard]] u64 RenderPassEndTick() const noexcept {
         return render_pass_end_tick;
+    }
+
+    /// Records the index buffer binding of a draw. Returns false when the command buffer already
+    /// has it bound: nothing has to be recorded.
+    [[nodiscard]] bool UpdateIndexBinding(VkBuffer buffer, VkDeviceSize offset,
+                                          VkIndexType type) noexcept {
+        if (state.index_buffer == buffer && state.index_offset == offset &&
+            state.index_type == type) {
+            return false;
+        }
+        state.index_buffer = buffer;
+        state.index_offset = offset;
+        state.index_type = type;
+        return true;
+    }
+
+    /// An index buffer is bound without UpdateIndexBinding
+    void InvalidateIndexBinding() noexcept {
+        state.index_buffer = VK_NULL_HANDLE;
+    }
+
+    /// A vertex buffer is bound without UpdateVertexBindings
+    void InvalidateVertexBindings() noexcept {
+        state.vertex_buffers_valid_mask = 0;
+    }
+
+    /// Deduplicates vertex buffer binds within the current command buffer.
+    /// Returns false when every slot in [first, first + count) already matches.
+    [[nodiscard]] bool UpdateVertexBindings(u32 first, u32 count, const VkBuffer* buffers,
+                                            const VkDeviceSize* offsets, const VkDeviceSize* sizes,
+                                            const VkDeviceSize* strides, bool eds) noexcept {
+        if (first + count > state.vertex_buffers.size()) {
+            state.vertex_buffers_valid_mask = 0;
+            return true;
+        }
+        bool changed = false;
+        for (u32 i = 0; i < count; ++i) {
+            const u32 slot = first + i;
+            const u32 bit = 1U << slot;
+            if ((state.vertex_buffers_valid_mask & bit) != 0 &&
+                state.vertex_buffers[slot] == buffers[i] &&
+                state.vertex_offsets[slot] == offsets[i] &&
+                (!eds || (state.vertex_sizes[slot] == sizes[i] &&
+                          state.vertex_strides[slot] == strides[i]))) {
+                continue;
+            }
+            state.vertex_buffers[slot] = buffers[i];
+            state.vertex_offsets[slot] = offsets[i];
+            if (eds) {
+                state.vertex_sizes[slot] = sizes[i];
+                state.vertex_strides[slot] = strides[i];
+            }
+            state.vertex_buffers_valid_mask |= bit;
+            changed = true;
+        }
+        return changed;
     }
 
     /// Returns the current command buffer tick.
@@ -165,6 +249,9 @@ private:
     /// Records a command; uses_upload opens the upload command buffer before its chunk runs.
     template <typename T>
     void RecordCommand(T& command, bool uses_upload) {
+        if (pass_begin_pending) {
+            BeginPendingPass();
+        }
         ++record_epoch;
         if (!chunk->Record(command)) {
             DispatchWork();
@@ -272,8 +359,21 @@ private:
         VkFramebuffer framebuffer = nullptr;
         VkExtent2D render_area = {0, 0};
         GraphicsPipeline* graphics_pipeline = nullptr;
+        /// The bindless global set is bound at set 0 of the graphics bind point
+        bool bindless_set_bound = false;
+        VkPipelineLayout push_constants_layout = nullptr;
+        std::array<u8, 128> push_constants_data{};
+        u32 push_constants_size = 0;
         bool is_rescaling = false;
         bool rescaling_defined = false;
+        VkBuffer index_buffer = VK_NULL_HANDLE;
+        VkDeviceSize index_offset = 0;
+        VkIndexType index_type = VK_INDEX_TYPE_UINT16;
+        u32 vertex_buffers_valid_mask = 0;
+        std::array<VkBuffer, 32> vertex_buffers{};
+        std::array<VkDeviceSize, 32> vertex_offsets{};
+        std::array<VkDeviceSize, 32> vertex_sizes{};
+        std::array<VkDeviceSize, 32> vertex_strides{};
     };
 
     void WorkerThread(std::stop_token stop_token);
@@ -291,7 +391,10 @@ private:
 
     void EndPendingOperations();
 
-    void EndRenderPass();
+    bool EndRenderPass(VkPipelineStageFlags extra_src_stages = 0);
+
+    /// Records the begin of the requested render pass, with the clears gathered so far.
+    void BeginPendingPass();
 
     void AcquireNewChunk();
 
@@ -313,6 +416,12 @@ private:
     std::function<void()> on_submit;
 
     State state;
+
+    /// The render pass is requested and nothing is recorded in it yet
+    bool pass_begin_pending = false;
+    u32 pending_clear_mask = 0;
+    VkRenderPass pending_renderpass = nullptr;
+    std::array<VkClearValue, 9> pending_clear_values{};
 
     std::vector<VkBuffer> written_buffers;
     bool all_buffers_written = false;

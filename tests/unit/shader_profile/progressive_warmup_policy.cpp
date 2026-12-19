@@ -5,6 +5,8 @@
 #include <future>
 #include <iostream>
 #include <semaphore>
+#include <source_location>
+#include <string>
 #include <stdexcept>
 
 // Only OS thread naming/priority are stubbed; scheduling and synchronization are real.
@@ -15,8 +17,11 @@ void SetCurrentThreadPriority(ThreadPriority) {}
 using Vulkan::ProgressivePipelineWarmup;
 using Result = ProgressivePipelineWarmup::DemandResult;
 using namespace std::chrono_literals;
-static void Check(bool result) {
-    if (!result) throw std::runtime_error("Progressive warmup regression");
+static void Check(bool result, std::source_location where = std::source_location::current()) {
+    if (!result) {
+        throw std::runtime_error("Progressive warmup regression at line " +
+                                 std::to_string(where.line()));
+    }
 }
 
 int main() try {
@@ -101,8 +106,9 @@ int main() try {
         },[&]{++finished;});
         done.acquire();Check(warmup.Demand(2,false)==Result::Complete);
         Check(warmup.Demand(0,false)==Result::Runtime && warmup.Demand(1,false)==Result::Runtime);
-        Check(finished==3); // failed builds count once, not again when the runtime takes them
+        // A job is counted just after Demand can see its result, so let the worker finish first.
         warmup.Stop();queue.WaitForRequests();
+        Check(finished==3); // failed builds count once, not again when the runtime takes them
         size_t published{};
         warmup.PublishReady([&](size_t i){Check(i==2);++published;});Check(published==1);
     }

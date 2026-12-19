@@ -3,13 +3,14 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 
 #include "yuzu_audio_core/common/common.h"
 #include "yuzu_audio_core/renderer/behavior/behavior_info.h"
 #include "yuzu_audio_core/renderer/memory/address_info.h"
 #include "yuzu_common/common_types.h"
-#include "yuzu_common/fixed_point.h"
+#include "yuzu_audio_core/renderer/fixed_point.h"
 
 namespace AudioCore::Renderer {
 struct UpsamplerInfo;

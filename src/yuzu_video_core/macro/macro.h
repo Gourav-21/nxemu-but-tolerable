@@ -151,20 +151,28 @@ public:
         return false;
     }
 
-    /// HLE macros only. False when Execute writes only Maxwell3D::GEN_NONE registers.
+    /// HLE macros only. False when Execute writes only registers whose effects the GPU IR
+    /// declares, or raises Maxwell3D's undeclared effects itself.
     virtual bool ChangesDrawState() const {
         return true;
     }
 
-    /// HLE macros only. False when Execute never draws: the GPU IR queues its blocks before
-    /// the macros that draw only.
+    /// HLE macros only. True when Execute must run without the rasterizer's draw locks held, like
+    /// a clear method does. Macros that change draw state release them too.
+    virtual bool ReleasesDrawLocks() const {
+        return ChangesDrawState();
+    }
+
+    /// HLE macros only. False when Execute never draws or clears: the GPU IR queues its blocks
+    /// only before the macros that do.
     virtual bool Draws() const {
         return true;
     }
 
-    /// HLE macros only. True when Execute may directly write registers covered by GPU IR blocks.
-    virtual bool ModifiesIrDrawState() const {
-        return ChangesDrawState();
+    /// HLE macros only. KindMask of the GPU IR blocks (see ir_types.h) that read a register
+    /// Execute leaves changed.
+    virtual u32 WrittenIrKinds() const {
+        return ~0U;
     }
 
     /// Passes every write Execute makes to Maxwell3D::FrontMemoryWrite, false when it can't name them

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <initializer_list>
 #include <optional>
 
 #include <boost/container/static_vector.hpp>
@@ -9,6 +10,7 @@
 #include "yuzu_shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "yuzu_shader_recompiler/backend/spirv/spirv_emit_context.h"
 #include "yuzu_shader_recompiler/frontend/ir/modifiers.h"
+#include "yuzu_common/logging/log.h"
 
 namespace Shader::Backend::SPIRV {
 namespace {
@@ -270,8 +272,68 @@ Id DirectTexture(EmitContext& ctx, const TextureDefinition& def, const IR::Value
     return sampled_image;
 }
 
+/// Decorates what a non-uniform bindless index reaches
+void MarkNonUniform(EmitContext& ctx, std::initializer_list<Id> objects) {
+    ctx.uses_nonuniform_sampled_image = true;
+    for (const Id object : objects) {
+        if (ctx.nonuniform_sampled_ids.insert(object.value).second) {
+            ctx.Decorate(object, spv::Decoration::NonUniform);
+        }
+    }
+}
+
+/// The packed image and sampler slots of a bindless texture element
+Id BindlessSlots(EmitContext& ctx, const TextureDefinition& def, const IR::Value& index,
+                 bool& non_uniform) {
+    non_uniform = false;
+    Id element{};
+    if (index.IsEmpty()) {
+        element = ctx.Const(def.bindless_index);
+    } else if (index.IsImmediate()) {
+        element = ctx.Const(def.bindless_index + index.U32());
+    } else {
+        if (!ctx.profile.support_sampled_image_array_nonuniform_indexing) {
+            throw NotImplementedException("Nonuniform sampled texture indexing is unsupported by the host");
+        }
+        element = ctx.OpIAdd(ctx.U32[1], ctx.Const(def.bindless_index), ctx.Def(index));
+        non_uniform = true;
+    }
+    const Id pointer{ctx.OpAccessChain(ctx.bindless_index_pointer, ctx.rescaling_push_constants,
+                                       ctx.Const(ctx.bindless_member_index), element)};
+    return ctx.OpLoad(ctx.U32[1], pointer);
+}
+
+Id BindlessImage(EmitContext& ctx, const TextureDefinition& def, Id slots, bool non_uniform) {
+    const Id image_slot{ctx.OpBitwiseAnd(ctx.U32[1], slots, ctx.Const(0xffffU))};
+    const Id pointer{ctx.OpAccessChain(def.pointer_type, def.bindless_images, image_slot)};
+    const Id image{ctx.OpLoad(def.image_type, pointer)};
+    if (non_uniform) {
+        MarkNonUniform(ctx, {slots, image_slot, pointer, image});
+    }
+    return image;
+}
+
+/// The sampled image of a bindless texture: its image combined with its sampler
+Id BindlessTexture(EmitContext& ctx, const TextureDefinition& def, const IR::Value& index) {
+    bool non_uniform{};
+    const Id slots{BindlessSlots(ctx, def, index, non_uniform)};
+    const Id image{BindlessImage(ctx, def, slots, non_uniform)};
+    const Id sampler_slot{ctx.OpShiftRightLogical(ctx.U32[1], slots, ctx.Const(16U))};
+    const Id sampler_pointer{
+        ctx.OpAccessChain(ctx.bindless_sampler_pointer, ctx.bindless_samplers, sampler_slot)};
+    const Id sampler{ctx.OpLoad(ctx.bindless_sampler_type, sampler_pointer)};
+    const Id sampled_image{ctx.OpSampledImage(def.sampled_type, image, sampler)};
+    if (non_uniform) {
+        MarkNonUniform(ctx, {sampler_slot, sampler_pointer, sampler, sampled_image});
+    }
+    return sampled_image;
+}
+
 Id Texture(EmitContext& ctx, IR::TextureInstInfo info, const IR::Value& index) {
     const TextureDefinition& def{ctx.textures.at(info.descriptor_index)};
+    if (def.is_bindless) {
+        return BindlessTexture(ctx, def, index);
+    }
     if (def.is_direct) {
         return DirectTexture(ctx, def, index);
     }
@@ -324,6 +386,13 @@ Id TextureImage(EmitContext& ctx, IR::TextureInstInfo info, const IR::Value& ind
             }
         }
         return image;
+    }
+    if (info.type != TextureType::Buffer && ctx.textures.at(info.descriptor_index).is_bindless) {
+        // Image reads and queries do not need the sampler
+        const TextureDefinition& def = ctx.textures.at(info.descriptor_index);
+        bool non_uniform{};
+        const Id slots{BindlessSlots(ctx, def, index, non_uniform)};
+        return BindlessImage(ctx, def, slots, non_uniform);
     }
     if (info.type != TextureType::Buffer && ctx.textures.at(info.descriptor_index).count > 1) {
         const TextureDefinition& def = ctx.textures.at(info.descriptor_index);
@@ -494,12 +563,6 @@ Id IsScaled(EmitContext& ctx, const IR::Value& index, Id member_index, u32 base_
         bit = ctx.OpBitFieldUExtract(ctx.U32[1], word, bit_index, ctx.Const(1u));
     }
     return ctx.OpINotEqual(ctx.U1, bit, ctx.u32_zero_value);
-}
-
-Id BitTest(EmitContext& ctx, Id mask, Id bit) {
-    const Id shifted{ctx.OpShiftRightLogical(ctx.U32[1], mask, bit)};
-    const Id bit_value{ctx.OpBitwiseAnd(ctx.U32[1], shifted, ctx.Const(1u))};
-    return ctx.OpINotEqual(ctx.U1, bit_value, ctx.u32_zero_value);
 }
 
 Id ImageGatherSubpixelOffset(EmitContext& ctx, const IR::TextureInstInfo& info, Id texture,
@@ -953,27 +1016,13 @@ void EmitImageWrite(EmitContext& ctx, IR::Inst* inst, const IR::Value& index, Id
 }
 
 Id EmitIsTextureScaled(EmitContext& ctx, const IR::Value& index) {
-    if (ctx.profile.unified_descriptor_binding) {
-        const Id member_index{ctx.Const(ctx.rescaling_textures_member_index)};
-        return IsScaled(ctx, index, member_index, ctx.texture_rescaling_index);
-    } else {
-        const Id composite{ctx.OpLoad(ctx.F32[4], ctx.rescaling_uniform_constant)};
-        const Id mask_f32{ctx.OpCompositeExtract(ctx.F32[1], composite, 0u)};
-        const Id mask{ctx.OpBitcast(ctx.U32[1], mask_f32)};
-        return BitTest(ctx, mask, ctx.Def(index));
-    }
+    const Id member_index{ctx.Const(ctx.rescaling_textures_member_index)};
+    return IsScaled(ctx, index, member_index, ctx.texture_rescaling_index);
 }
 
 Id EmitIsImageScaled(EmitContext& ctx, const IR::Value& index) {
-    if (ctx.profile.unified_descriptor_binding) {
-        const Id member_index{ctx.Const(ctx.rescaling_images_member_index)};
-        return IsScaled(ctx, index, member_index, ctx.image_rescaling_index);
-    } else {
-        const Id composite{ctx.OpLoad(ctx.F32[4], ctx.rescaling_uniform_constant)};
-        const Id mask_f32{ctx.OpCompositeExtract(ctx.F32[1], composite, 1u)};
-        const Id mask{ctx.OpBitcast(ctx.U32[1], mask_f32)};
-        return BitTest(ctx, mask, ctx.Def(index));
-    }
+    const Id member_index{ctx.Const(ctx.rescaling_images_member_index)};
+    return IsScaled(ctx, index, member_index, ctx.image_rescaling_index);
 }
 
 } // namespace Shader::Backend::SPIRV

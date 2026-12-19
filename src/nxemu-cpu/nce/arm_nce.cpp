@@ -15,8 +15,8 @@
 #include "nce/interpreter_visitor.h"
 #include "nce/patcher.h"
 #include "yuzu_common/literals.h"
-#include "yuzu_common/signal_chain.h"
-#include "yuzu_common/yuzu_assert.h"
+#include "nce/signal_chain.h"
+#include "common/asserts.h"
 
 #include <signal.h>
 #if !defined(__APPLE__)
