@@ -28,6 +28,9 @@
       <AdditionalIncludeDirectories>$(SolutionDir)external\libusb\libusb;$(SolutionDir)external\libusb\msvc\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <DisableSpecificWarnings>5287;%(DisableSpecificWarnings)</DisableSpecificWarnings>
     </ClCompile>
+    <PreBuildEvent>
+      <Command>if not exist "$(SolutionDir)external\libusb\libusb\version_describe.h" echo #define LIBUSB_DESCRIBE ""&gt; "$(SolutionDir)external\libusb\libusb\version_describe.h"</Command>
+    </PreBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="libusb\libusb\core.c" />
