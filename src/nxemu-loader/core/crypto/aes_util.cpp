@@ -10,7 +10,7 @@
 
 #include "core/crypto/aes_util.h"
 #include "core/crypto/key_manager.h"
-#include "yuzu_common/yuzu_assert.h"
+#include "common/asserts.h"
 
 namespace Core::Crypto {
 namespace {

@@ -15,7 +15,7 @@
 #include "core/file_sys/fssystem/fssystem_utility.h"
 #include "yuzu_common/alignment.h"
 #include "yuzu_common/swap.h"
-#include "yuzu_common/yuzu_assert.h"
+#include "common/asserts.h"
 
 namespace FileSys {
 
