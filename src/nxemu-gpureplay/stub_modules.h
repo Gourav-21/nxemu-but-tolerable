@@ -88,6 +88,8 @@ struct StubSystemLoader : public ISystemloader
     uint32_t GetInstalledFirmwareDisplayVersion(char * buffer, uint32_t buffer_size) const override { return {}; }
     uint32_t GetGameCardFirmwareUpdate(const char * utf8_path, char * versionBuffer, uint32_t versionBufferSize) const override { return {}; }
     FirmwareInstallStatus InstallFirmwarePackage(const char * utf8_path, IFirmwareInstallObserver * observer, char * versionBuffer, uint32_t versionBufferSize) override { return {}; }
+    bool InstallKeysFile(const char * utf8_path) override { return {}; }
+    uint32_t GetKeysStatus(char * buffer, uint32_t buffer_size) const override { return {}; }
     void SetDisabledAddons(uint64_t program_id, const char * const * names, uint32_t count) override {}
     bool IsAddonDisabled(uint64_t program_id, const char * name) const override { return {}; }
     LoaderResultStatus GetPMControlData(uint64_t program_id, uint8_t * buffer, uint32_t buffer_size, uint32_t & actual_size) override { return {}; }
