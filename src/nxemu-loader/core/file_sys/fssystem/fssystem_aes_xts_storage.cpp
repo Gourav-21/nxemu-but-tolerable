@@ -13,7 +13,7 @@
 #include "core/file_sys/fssystem/fssystem_aes_xts_storage.h"
 #include "core/file_sys/fssystem/fssystem_nca_header.h"
 #include "core/file_sys/fssystem/fssystem_utility.h"
-#include "yuzu_common/alignment.h"
+#include "common/alignment.h"
 #include "yuzu_common/swap.h"
 #include "common/asserts.h"
 
