@@ -30,6 +30,7 @@
 #include "rom_info.h"
 #include "yuzu_common/fs/path_util.h"
 #include "yuzu_common/hex_util.h"
+#include "yuzu_common/common_types.h"
 #include <algorithm>
 #include <atomic>
 #include <cctype>

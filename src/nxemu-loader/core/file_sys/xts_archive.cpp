@@ -15,6 +15,7 @@
 #include "core/crypto/aes_util.h"
 #include "core/crypto/key_manager.h"
 #include "core/crypto/xts_encryption_layer.h"
+#include "yuzu_common/common_types.h"
 #include "yuzu_common/logging/formatter.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/vfs/vfs_offset.h"
