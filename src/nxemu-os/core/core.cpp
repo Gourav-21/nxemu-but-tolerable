@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <optional>
 
-#include "yuzu_audio_core/audio_core.h"
+#include "core/audio/audio_core.h"
 #include "yuzu_common/hardware_properties.h"
 #include "core/core.h"
 #include "os_settings.h"
@@ -192,7 +192,7 @@ struct System::Impl {
         Kernel::HleZstd::Reset();
         cpu_manager.Initialize();
         arp_manager.ResetAll();
-        audio_core = std::make_unique<AudioCore::AudioCore>(system);
+        audio_core = std::make_unique<AudioCore::AudioCore>(system, modules.Audio());
 
         service_manager = std::make_shared<Service::SM::ServiceManager>(kernel);
         services =

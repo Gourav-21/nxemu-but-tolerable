@@ -15,6 +15,7 @@
 #include "core/crypto/aes_util.h"
 #include "core/crypto/key_manager.h"
 #include "core/crypto/xts_encryption_layer.h"
+#include "common/hex_util.h"
 #include "yuzu_common/common_types.h"
 #include "yuzu_common/logging/formatter.h"
 #include "core/file_sys/content_archive.h"
@@ -22,7 +23,6 @@
 #include "core/file_sys/xts_archive.h"
 #include "core/loader/loader.h"
 #include "yuzu_common/fs/path_util.h"
-#include "yuzu_common/hex_util.h"
 #include "yuzu_common/logging/log.h"
 #include "yuzu_common/string_util.h"
 

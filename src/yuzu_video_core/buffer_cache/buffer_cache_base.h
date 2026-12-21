@@ -19,12 +19,12 @@
 
 #include "yuzu_common/common_types.h"
 #include "common/div_ceil.h"
-#include "yuzu_common/literals.h"
+#include "common/literals.h"
 #include "yuzu_video_core/lru_cache.h"
-#include "yuzu_common/range_sets.h"
+#include "common/range_sets.h"
 #include "yuzu_video_core/buffer_cache/readback_reference.h"
 #include "yuzu_video_core/recursive_mutex.h"
-#include "yuzu_common/scope_exit.h"
+#include "common/scope_exit.h"
 #include "yuzu_video_core/slot_vector.h"
 #include "yuzu_video_core/buffer_cache/buffer_base.h"
 #include "yuzu_video_core/buffer_cache/empty_storage_buffer_warning.h"
@@ -35,8 +35,8 @@
 #include "yuzu_video_core/dirty_flags.h"
 #include "yuzu_video_core/coherence/manager.h"
 #include "yuzu_video_core/engines/draw_manager.h"
-#include "yuzu_video_core/engines/kepler_compute.h"
 #include "yuzu_video_core/engines/maxwell_3d.h"
+#include "yuzu_video_core/ir/compute_command.h"
 #include "yuzu_video_core/ir/draw_blocks.h"
 #include "yuzu_video_core/memory_manager.h"
 #include "yuzu_video_core/surface.h"
@@ -330,7 +330,7 @@ public:
         return graphics_state_owner == owner && graphics_state_channel == channel_state;
     }
 
-    void UpdateComputeBuffers();
+    void UpdateComputeBuffers(const VideoCommon::IR::ComputeCommand& command);
 
     /// Brings what the GPU wrote in assembled buffers back to the buffers of their parts, once the
     /// draw or dispatch writing them is recorded
@@ -388,7 +388,7 @@ public:
             return {BufferId{}.index, 0U};
         }
         // The page table changes only when buffers are registered or unregistered
-        auto& memo = channel_state->watched_ranges[stage][index];
+        BufferCacheChannelInfo::WatchedRange& memo = channel_state->watched_ranges[stage][index];
         if (memo.generation == page_table_generation && memo.begin == begin && memo.end == end) {
             if (memo.whole != ~0U) {
                 return {memo.whole, slot_buffers[BufferId{memo.whole}].WriteVersion()};
@@ -464,7 +464,7 @@ public:
     static constexpr u32 WRITE_TRACK_PAGE_BITS = 12;
     static constexpr u32 WRITE_TRACK_DISABLED = ~0U;
 
-    void BindHostComputeBuffers();
+    void BindHostComputeBuffers(const VideoCommon::IR::ComputeCommand& command);
 
     /// Next compute buffers are bound for a shader with this many write tracking slots
     void SetComputeWriteTracking(u32 slots);
@@ -540,8 +540,9 @@ public:
 
     void UnbindComputeStorageBuffers();
 
-    void BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset,
-                                  bool is_written, bool untracked_writes_only);
+    void BindComputeStorageBuffer(const VideoCommon::IR::ComputeCommand& command, size_t ssbo_index,
+                                  u32 cbuf_index, u32 cbuf_offset, bool is_written,
+                                  bool untracked_writes_only);
 
     void UnbindComputeTextureBuffers();
 
@@ -591,6 +592,10 @@ public:
     [[nodiscard]] bool AcceptsDMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 amount);
 
     bool DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 amount);
+
+    /// Whether DMAClear accelerates this clear; otherwise MaxwellDMA writes through tracked memory.
+    /// Caller holds the mutex.
+    [[nodiscard]] bool AcceptsDMAClear(GPUVAddr dst_address, u64 amount);
 
     bool DMAClear(GPUVAddr src_address, u64 amount, u32 value);
 
@@ -693,6 +698,18 @@ public:
 
     [[nodiscard]] u64 ContentSignal() const noexcept {
         return content_signal.Value();
+    }
+
+    /// Raised by engine writes to guest memory (inline uploads, copy engine writes), which can
+    /// land on bytes no host buffer holds. GPU writes, uploads and CPU writes leave it alone.
+    [[nodiscard]] u64 EngineWriteSignal() const noexcept {
+        return engine_write_signal.Value();
+    }
+
+    /// An engine wrote guest memory without EngineWriteMemory
+    void NoteEngineWrite() noexcept {
+        engine_write_signal.Raise();
+        content_signal.Raise();
     }
 
     /// Writes to pages already CPU-modified go unreported until the guest synchronizes
@@ -815,7 +832,7 @@ private:
 
     void DoUpdateGraphicsBuffers(bool is_indexed);
 
-    void DoUpdateComputeBuffers();
+    void DoUpdateComputeBuffers(const VideoCommon::IR::ComputeCommand& command);
 
     /// Index buffer of the current draw and the part of it the draw reads
     struct IndexRange {
@@ -875,7 +892,7 @@ private:
 
     void UpdateTransformFeedbackBuffer(u32 index);
 
-    void UpdateComputeUniformBuffers();
+    void UpdateComputeUniformBuffers(const VideoCommon::IR::ComputeCommand& command);
 
     void UpdateComputeStorageBuffers();
 
@@ -1075,6 +1092,7 @@ private:
     Bindings::LocalSignal binding_signal;
     Bindings::LocalSignal cpu_dirty_signal;
     Bindings::Signal content_signal;
+    Bindings::Signal engine_write_signal;
     Bindings::Signal guest_sync_signal;
     bool had_const_buffer_write = false;
     const void* graphics_state_owner = nullptr;

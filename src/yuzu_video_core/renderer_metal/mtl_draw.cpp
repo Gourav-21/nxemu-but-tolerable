@@ -17,7 +17,7 @@
 #include "video_settings.h"
 #include "yuzu_common/common_types.h"
 #include "yuzu_common/logging/log.h"
-#include "yuzu_common/scope_exit.h"
+#include "common/scope_exit.h"
 #include "yuzu_shader_recompiler/backend/spirv/emit_spirv.h"
 #include "yuzu_video_core/control/channel_state.h"
 #include "yuzu_video_core/dirty_flags.h"
@@ -992,10 +992,23 @@ PatchedIndirect RasterizerMetal::MakePredicatedDraw(const DrawParams& params) {
             flags |= 4u | (predicate.b_is_64bit ? 8u : 0u);
         }
     }
+    const auto metal_conditional_mode = [](VideoCommon::IR::Predicate::Mode mode) noexcept -> u32 {
+        switch (mode) {
+        case VideoCommon::IR::Predicate::Mode::Conditional:
+            return 2u;
+        case VideoCommon::IR::Predicate::Mode::IfEqual:
+            return 3u;
+        case VideoCommon::IR::Predicate::Mode::IfNotEqual:
+            return 4u;
+        case VideoCommon::IR::Predicate::Mode::Disabled:
+        default:
+            return 0u;
+        }
+    };
     const ConditionalDrawParams arguments{
         .a_cpu_value = predicate.a_cpu_value,
         .b_cpu_value = predicate.b_cpu_value,
-        .mode = static_cast<u32>(predicate.mode),
+        .mode = metal_conditional_mode(predicate.mode),
         .flags = flags,
         .a_first_slot = static_cast<u32>(predicate.a_first_slot % VISIBILITY_SLOTS),
         .a_slot_count = static_cast<u32>(predicate.a_end_slot - predicate.a_first_slot),

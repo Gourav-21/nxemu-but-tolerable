@@ -7,10 +7,10 @@
 #include <cstring>
 
 struct TestDMA : Tegra::Engines::AccelerateDMAInterface {
-    bool BufferCopy(GPUVAddr, GPUVAddr, u64) override {
+    bool BufferCopy(const VideoCommon::IR::BufferCopyCommand&) override {
         return false;
     }
-    bool BufferClear(GPUVAddr, u64, u32) override {
+    bool BufferClear(const VideoCommon::IR::BufferClearCommand&) override {
         return false;
     }
     bool ImageToBuffer(const Tegra::DMA::ImageCopy&, const Tegra::DMA::ImageOperand&,
@@ -35,12 +35,11 @@ struct TestRasterizer : VideoCore::RasterizerInterface {
         return dma;
     }
     void Draw(bool is_indexed, u32 instance_count) override {}
-    void DrawTexture() override {}
-    void Clear(u32 layer_count) override {}
-    void DispatchCompute() override {}
+    void DrawTexture(const VideoCommon::IR::DrawTextureCommand&) override {}
+    void Clear(const VideoCommon::IR::ClearCommand&) override {}
+    void DispatchCompute(const VideoCommon::IR::ComputeCommand&) override {}
     void ResetCounter(VideoCommon::QueryType type) override {}
-    void Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
-               VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) override {}
+    void Query(const VideoCommon::IR::QueryCommand&) override {}
     void BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr gpu_addr, u32 size) override {}
     void DisableGraphicsUniformBuffer(size_t stage, u32 index) override {}
     void SignalFence(std::function<void()>&& func) override {}
@@ -95,6 +94,15 @@ struct TestMemory : IDeviceMemory, IMemory {
     bool WriteBlock(u64 addr, const void* src, u64 size) override {
         std::memcpy(bytes.data() + addr, src, size);
         return true;
+    }
+    bool ReadBlockUnsafe(u64 addr, void* dst, u64 size) override {
+        return ReadBlock(addr, dst, size);
+    }
+    bool WriteBlockUnsafe(u64 addr, const void* src, u64 size) override {
+        return WriteBlock(addr, src, size);
+    }
+    u8* GetSpan(u64 addr, u64) override {
+        return bytes.data() + addr;
     }
     bool IsValidVirtualAddressRange(uint64_t base, uint64_t size) const override {
         return {};

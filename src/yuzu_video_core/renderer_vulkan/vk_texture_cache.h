@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #pragma once
+#include "yuzu_video_core/ir/transfer_command.h"
 
 #include <compare>
+#include <memory>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -89,8 +91,8 @@ public:
 
     void BlitImage(Framebuffer* dst_framebuffer, ImageView& dst, ImageView& src,
                    const Region2D& dst_region, const Region2D& src_region,
-                   Tegra::Engines::Fermi2D::Filter filter,
-                   Tegra::Engines::Fermi2D::Operation operation);
+                   VideoCommon::IR::BlitFilter filter,
+                   VideoCommon::IR::BlitOperation operation);
 
     void CopyImage(Image& dst, Image& src, std::span<const VideoCommon::ImageCopy> copies);
 
@@ -196,6 +198,24 @@ public:
     };
 
     std::vector<MsaaScratchImage> msaa_scratch_images;
+
+    struct DimensionsStorage {
+        vk::Image image;
+        vk::ImageView view;
+        u64 bytes{};
+    };
+    // Only the owning views retain storage, including views awaiting GPU retirement.
+    std::unordered_map<u64, std::weak_ptr<DimensionsStorage>> dimensions_by_extent;
+
+    [[nodiscard]] u64 DimensionsMemoryUsage() const {
+        u64 bytes{};
+        for (const auto& [extent, weak] : dimensions_by_extent) {
+            if (const std::shared_ptr<DimensionsStorage> storage = weak.lock()) {
+                bytes += storage->bytes;
+            }
+        }
+        return bytes;
+    }
 
     struct TirColorScratch {
         vk::Image image;
@@ -325,6 +345,12 @@ public:
     ImageView(ImageView&&) noexcept = default;
     ImageView& operator=(ImageView&&) noexcept;
 
+    [[nodiscard]] VkImageView DimensionsView(TextureCacheRuntime& runtime);
+
+    [[nodiscard]] bool HasDimensionsStorage() const noexcept {
+        return storage_views && storage_views->dimensions;
+    }
+
     [[nodiscard]] VkImageView DepthView();
 
     [[nodiscard]] VkImageView StencilView();
@@ -367,6 +393,7 @@ public:
 
 private:
     struct StorageViews {
+        std::shared_ptr<TextureCacheRuntime::DimensionsStorage> dimensions;
         std::unordered_map<u64, vk::ImageView> by_format;
     };
 

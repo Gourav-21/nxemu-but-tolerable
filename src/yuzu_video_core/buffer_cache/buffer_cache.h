@@ -11,12 +11,13 @@
 #include <optional>
 #include <vector>
 
-#include "yuzu_common/range_sets.inc"
+#include "common/range_sets.inc"
 #include "yuzu_common/common_types.h"
-#include "yuzu_common/scope_exit.h"
+#include "common/scope_exit.h"
 #include "yuzu_common/assert_format.h"
 #include "yuzu_video_core/buffer_cache/buffer_cache_base.h"
 #include "yuzu_video_core/guest_memory.h"
+#include "yuzu_video_core/ir/access_trace.h"
 #include "yuzu_video_core/host1x/gpu_device_memory_manager.h"
 #include "video_settings.h"
 
@@ -160,7 +161,7 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
 template <class P>
 void BufferCache<P>::EngineWriteMemory(DAddr device_addr, u64 size) {
     ConstBufferWriteMemory(device_addr, size);
-    content_signal.Raise();
+    NoteEngineWrite();
 }
 
 template <class P>
@@ -331,10 +332,8 @@ bool BufferCache<P>::AcceptsDMACopy(GPUVAddr src_address, GPUVAddr dest_address,
     }
     // vkCmdCopyBuffer does not permit overlapping source/destination memory. Different
     // GPU virtual addresses can also alias the same device-memory range.
-    const DAddr distance = *cpu_src_address < *cpu_dest_address
-                               ? *cpu_dest_address - *cpu_src_address
-                               : *cpu_src_address - *cpu_dest_address;
-    if (distance < amount) {
+    const IR::BufferCopy physical{*cpu_src_address, *cpu_dest_address, static_cast<size_t>(amount)};
+    if (physical.Source().Conflicts(physical.Destination())) {
         return false;
     }
     return IsRegionRegistered(*cpu_src_address, amount) ||
@@ -350,6 +349,13 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
     const std::optional<DAddr> cpu_src_address = gpu_memory->GpuToCpuAddress(src_address);
     const std::optional<DAddr> cpu_dest_address = gpu_memory->GpuToCpuAddress(dest_address);
 
+    if (IR::GetMode() == IR::Mode::Verify) [[unlikely]] {
+        using Trace = IR::AccessTrace;
+        Trace& trace = IR::VerificationTrace();
+        const Trace::Command copy = trace.Begin(gpu_memory->MappingGeneration(), runtime.CurrentTick());
+        trace.Record(copy, {*cpu_src_address, amount, Trace::Intent::Read, Trace::Stage::Transfer});
+        trace.Record(copy, {*cpu_dest_address, amount, Trace::Intent::Write, Trace::Stage::Transfer});
+    }
     ClearDownload(*cpu_dest_address, amount);
 
     BufferId buffer_a;
@@ -400,8 +406,10 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
         coherence_manager.SyncBufferGpuModifiedDevicePages(*cpu_dest_address, amount);
     }
     const BufferCopy& copy = copies[0];
-    src_buffer.MarkUsage(copy.src_offset, copy.size);
-    dest_buffer.MarkUsage(copy.dst_offset, copy.size);
+    const IR::BufferAccess read = copy.Source();
+    const IR::BufferAccess write = copy.Destination();
+    src_buffer.MarkUsage(read.offset, read.size);
+    dest_buffer.MarkUsage(write.offset, write.size);
     device_memory.InvalidateNativeReadRegion(*cpu_dest_address, amount);
     runtime.CopyBuffer(dest_buffer, src_buffer, copies, true);
     MarkBufferContentChanged(dest_buffer, *cpu_dest_address, amount);
@@ -418,17 +426,32 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
 }
 
 template <class P>
-bool BufferCache<P>::DMAClear(GPUVAddr dst_address, u64 amount, u32 value) {
-    const std::optional<DAddr> cpu_dst_address = gpu_memory->GpuToCpuAddress(dst_address);
-    if (!cpu_dst_address) {
+bool BufferCache<P>::AcceptsDMAClear(GPUVAddr dst_address, u64 amount) {
+    // The DMA engine counts words. Registration and cache ranges are in bytes.
+    if (amount == 0 || amount > std::numeric_limits<u32>::max() / sizeof(u32)) {
         return false;
     }
-    const bool dest_dirty = IsRegionRegistered(*cpu_dst_address, amount);
-    if (!dest_dirty) {
-        return false;
-    }
-
     const size_t size = amount * sizeof(u32);
+    if (gpu_memory->MaxContinuousRange(dst_address, size) != size) {
+        return false;
+    }
+    const std::optional<DAddr> cpu_dst_address = gpu_memory->GpuToCpuAddress(dst_address);
+    return cpu_dst_address && IsRegionRegistered(*cpu_dst_address, size);
+}
+
+template <class P>
+bool BufferCache<P>::DMAClear(GPUVAddr dst_address, u64 amount, u32 value) {
+    if (!AcceptsDMAClear(dst_address, amount)) {
+        return false;
+    }
+    const std::optional<DAddr> cpu_dst_address = gpu_memory->GpuToCpuAddress(dst_address);
+    const size_t size = amount * sizeof(u32);
+    if (IR::GetMode() == IR::Mode::Verify) [[unlikely]] {
+        using Trace = IR::AccessTrace;
+        Trace& trace = IR::VerificationTrace();
+        trace.Record(trace.Begin(gpu_memory->MappingGeneration(), runtime.CurrentTick()),
+                     {*cpu_dst_address, size, Trace::Intent::Write, Trace::Stage::Transfer});
+    }
     if (CoherenceGranulesActive()) [[unlikely]] {
         coherence_manager.OnDeviceRange(device_memory, Coherence::Manager::RangeEvent::EngineWrite,
                                         *cpu_dst_address, size);
@@ -681,10 +704,10 @@ void BufferCache<P>::UpdateDrawBuffers(bool is_indexed, bool is_indirect) {
 }
 
 template <class P>
-void BufferCache<P>::UpdateComputeBuffers() {
+void BufferCache<P>::UpdateComputeBuffers(const VideoCommon::IR::ComputeCommand& command) {
     do {
         channel_state->has_deleted_buffers = false;
-        DoUpdateComputeBuffers();
+        DoUpdateComputeBuffers(command);
     } while (channel_state->has_deleted_buffers);
 }
 
@@ -778,7 +801,42 @@ std::tuple<typename P::Buffer*, u32, u32> BufferCache<P>::IndexBufferBinding() {
 }
 
 template <class P>
-void BufferCache<P>::BindHostComputeBuffers() {
+void BufferCache<P>::BindHostComputeBuffers(const VideoCommon::IR::ComputeCommand& launch) {
+    if (IR::GetMode() == IR::Mode::Verify) [[unlikely]] {
+        using Trace = IR::AccessTrace;
+        Trace& trace = IR::VerificationTrace();
+        const Trace::Command dispatch = trace.Begin(gpu_memory->MappingGeneration(), runtime.CurrentTick());
+        if (launch.indirect_address) {
+            constexpr u32 bytes = IR::ComputeCommand::ArgumentBytes;
+            const std::optional<DAddr> address = gpu_memory->GpuToCpuAddress(*launch.indirect_address);
+            if (address && gpu_memory->MaxContinuousRange(*launch.indirect_address, bytes) == bytes) {
+                trace.Record(dispatch, {*address, bytes, Trace::Intent::Read, Trace::Stage::Indirect});
+            } else {
+                trace.Unknown();
+            }
+        }
+        const auto record = [&](const Binding& binding, u32 size, bool written) {
+            if (binding.is_sparse || binding.buffer_id == NULL_BUFFER_ID) {
+                trace.Unknown();
+                return;
+            }
+            trace.Record(dispatch, {binding.device_addr, size,
+                                    written ? Trace::Intent::ReadWrite : Trace::Intent::Read,
+                                    Trace::Stage::Compute});
+        };
+        ForEachEnabledBit(channel_state->enabled_compute_uniform_buffer_mask, [&](u32 i) {
+            const Binding& binding = channel_state->compute_uniform_buffers[i];
+            record(binding, std::min(binding.size, (*channel_state->compute_uniform_buffer_sizes)[i]), false);
+        });
+        ForEachEnabledBit(channel_state->enabled_compute_storage_buffers, [&](u32 i) {
+            const Binding& binding = channel_state->compute_storage_buffers[i];
+            record(binding, binding.size, (channel_state->written_compute_storage_buffers >> i) & 1U);
+        });
+        ForEachEnabledBit(channel_state->enabled_compute_texture_buffers, [&](u32 i) {
+            const Binding& binding = channel_state->compute_texture_buffers[i];
+            record(binding, binding.size, (channel_state->written_compute_texture_buffers >> i) & 1U);
+        });
+    }
     BindHostComputeUniformBuffers();
     binding_compute = true;
     BindHostComputeStorageBuffers();
@@ -965,7 +1023,8 @@ void BufferCache<P>::UnbindComputeStorageBuffers() {
 }
 
 template <class P>
-void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset,
+void BufferCache<P>::BindComputeStorageBuffer(const VideoCommon::IR::ComputeCommand& launch_desc,
+                                              size_t ssbo_index, u32 cbuf_index, u32 cbuf_offset,
                                               bool is_written, bool untracked_writes_only) {
     if (ssbo_index >= channel_state->compute_storage_buffers.size()) [[unlikely]] {
         LOG_ERROR(HW_GPU, "Storage buffer index {} exceeds maximum storage buffer count",
@@ -977,11 +1036,13 @@ void BufferCache<P>::BindComputeStorageBuffer(size_t ssbo_index, u32 cbuf_index,
     channel_state->untracked_compute_storage_buffers |=
         (SkipsWriteTracking(untracked_writes_only) ? 1U : 0U) << ssbo_index;
 
-    const Tegra::Engines::KeplerCompute::LaunchParams& launch_desc = kepler_compute->launch_description;
-    ASSERT(((launch_desc.const_buffer_enable_mask >> cbuf_index) & 1) != 0);
+    ASSERT(launch_desc.Enabled(cbuf_index));
+    if (!launch_desc.Enabled(cbuf_index)) [[unlikely]] {
+        channel_state->compute_storage_buffers[ssbo_index] = NULL_BINDING;
+        return;
+    }
 
-    const std::array<Tegra::Engines::KeplerCompute::LaunchParams::ConstBufferConfig, Tegra::Engines::KeplerCompute::NumConstBuffers>& cbufs = launch_desc.const_buffer_config;
-    const GPUVAddr ssbo_addr = cbufs[cbuf_index].Address() + cbuf_offset;
+    const GPUVAddr ssbo_addr = launch_desc.constant_buffer_addresses[cbuf_index] + cbuf_offset;
     channel_state->compute_storage_buffers[ssbo_index] =
         StorageBufferBinding(ssbo_addr, cbuf_index, cbuf_offset, is_written);
 }
@@ -1935,11 +1996,27 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
         TouchBuffer(buffer, binding.buffer_id);
         const u32 size =
             std::min(binding.size, (*channel_state->compute_uniform_buffer_sizes)[index]);
-        SynchronizeBuffer(buffer, binding.device_addr, size);
-
+        // A private read-only snapshot avoids overwriting a live uniform and the
+        // ordered page upload that this would otherwise require. Leave the cache
+        // dirty for other consumers. GPU writes and pending query results must
+        // still be resolved against the original buffer.
         const u32 offset = buffer.Offset(binding.device_addr);
+        if constexpr (requires { runtime.ShouldStreamComputeUniform(buffer, offset, size); }) {
+            if (binding.buffer_id != NULL_BUFFER_ID && !binding.is_sparse && !buffer.AllPagesClean() &&
+                runtime.ShouldStreamComputeUniform(buffer, offset, size) &&
+                memory_tracker.IsRegionCpuModified(binding.device_addr, size) &&
+                !IsRegionGpuModified(binding.device_addr, size)) {
+                gpu_written_results.clear();
+                device_memory.GpuWrittenResults(binding.device_addr, size, gpu_written_results);
+                if (gpu_written_results.empty()) {
+                    const std::span<u8> data = runtime.BindMappedUniformBuffer(size);
+                    device_memory.ReadBlockUnsafe(binding.device_addr, data.data(), size);
+                    return;
+                }
+            }
+        }
+        SynchronizeBuffer(buffer, binding.device_addr, size);
         buffer.MarkUsage(offset, size);
-
         runtime.BindUniformBuffer(buffer, offset, size);
     });
 }
@@ -2047,12 +2124,12 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed) {
 }
 
 template <class P>
-void BufferCache<P>::DoUpdateComputeBuffers() {
+void BufferCache<P>::DoUpdateComputeBuffers(const VideoCommon::IR::ComputeCommand& command) {
     ++sparse_bind_tick;
     has_bound_sparse = false;
     has_written_sparse = false;
     BufferOperations([&]() {
-        UpdateComputeUniformBuffers();
+        UpdateComputeUniformBuffers(command);
         UpdateComputeStorageBuffers();
         UpdateComputeTextureBuffers();
     });
@@ -2365,16 +2442,15 @@ void BufferCache<P>::UpdateTransformFeedbackBuffer(u32 index) {
 }
 
 template <class P>
-void BufferCache<P>::UpdateComputeUniformBuffers() {
+void BufferCache<P>::UpdateComputeUniformBuffers(
+    const VideoCommon::IR::ComputeCommand& launch_desc) {
     ForEachEnabledBit(channel_state->enabled_compute_uniform_buffer_mask, [&](u32 index) {
         Binding& binding = channel_state->compute_uniform_buffers[index];
         binding = NULL_BINDING;
-        const Tegra::Engines::KeplerCompute::LaunchParams& launch_desc = kepler_compute->launch_description;
-        if (((launch_desc.const_buffer_enable_mask >> index) & 1) != 0) {
-            const Tegra::Engines::KeplerCompute::LaunchParams::ConstBufferConfig& cbuf = launch_desc.const_buffer_config[index];
-            u32 size = cbuf.size;
+        if (launch_desc.Enabled(index)) {
+            u32 size = launch_desc.constant_buffer_sizes[index];
             const std::optional<DAddr> device_addr =
-                gpu_memory->GpuToCpuAddressClamped(cbuf.Address(), size);
+                gpu_memory->GpuToCpuAddressClamped(launch_desc.constant_buffer_addresses[index], size);
             if (device_addr && size != 0) {
                 binding.device_addr = *device_addr;
                 binding.size = size;

@@ -17,12 +17,12 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
-#include "yuzu_common/scope_exit.h"
+#include "common/scope_exit.h"
 #include "yuzu_common/common_types.h"
 #include <vector>
 
 #include "common/bit_cast.h"
-#include "yuzu_common/cityhash.h"
+#include "common/cityhash.h"
 #include "yuzu_common/fs/fs.h"
 #include "yuzu_common/fs/path_util.h"
 #include "yuzu_common/thread_worker.h"
@@ -34,7 +34,6 @@
 #include "yuzu_shader_recompiler/frontend/maxwell/translate_program.h"
 #include "yuzu_shader_recompiler/ir_opt/passes.h"
 #include "yuzu_shader_recompiler/program_header.h"
-#include "yuzu_video_core/engines/kepler_compute.h"
 #include "yuzu_video_core/engines/draw_manager.h"
 #include "yuzu_video_core/engines/maxwell_3d.h"
 #include "yuzu_video_core/memory_manager.h"
@@ -1185,25 +1184,19 @@ GraphicsPipeline* PipelineCache::LookupGraphicsPipeline() {
     return CurrentGraphicsPipelineSlowPath();
 }
 
-ComputePipeline* PipelineCache::CurrentComputePipeline() {
+ComputePipeline* PipelineCache::CurrentComputePipeline(const VideoCommon::IR::ComputeCommand& command) {
     if (progressive_warmup) progressive_warmup->PublishReady();
-    const ShaderInfo* const shader{ComputeShader()};
+    const ShaderInfo* const shader{ComputeShader(command)};
     if (!shader) {
         return nullptr;
     }
-    const Tegra::Engines::KeplerCompute::LaunchParams& qmd{kepler_compute->launch_description};
     ComputePipelineCacheKey key{
         .unique_hash = shader->unique_hash,
-        .shared_memory_size = qmd.shared_alloc,
-        .workgroup_size{qmd.block_dim_x, qmd.block_dim_y, qmd.block_dim_z},
-        .texture_table_size = std::min(kepler_compute->regs.tic.limit + 1U, 1U << 20),
+        .shared_memory_size = command.shared_memory_size,
+        .workgroup_size = command.workgroup,
+        .cbuf_sizes = command.PipelineSizes(cbuf_size_dependencies.Mask(shader->unique_hash)),
+        .texture_table_size = command.texture_table_size,
     };
-    const u32 size_mask = qmd.const_buffer_enable_mask.Value() &
-                          cbuf_size_dependencies.Mask(shader->unique_hash);
-    for (size_t bank = 0; bank < key.cbuf_sizes.size(); ++bank) {
-        key.cbuf_sizes[bank] = ((size_mask >> bank) & 1) != 0
-                                  ? qmd.const_buffer_config[bank].size.Value() : 0;
-    }
     if(runtime_report)quarantined_compute.Requested(key);
     // Each pipeline serves one key; its first dispatch of the session is recorded.
     const auto recorded = [&](ComputePipeline* pipeline) {
@@ -1216,20 +1209,22 @@ ComputePipeline* PipelineCache::CurrentComputePipeline() {
         }
         return pipeline;
     };
-    const auto checked = [&] { return synthetic_compute.empty() || CheckSyntheticCompute(key, shader); };
+    const auto checked = [&] {
+        return synthetic_compute.empty() || CheckSyntheticCompute(command, key, shader);
+    };
     if(const ComputeCache::iterator found=compute_cache.find(key);found!=compute_cache.end() && checked())return recorded(found->second.get());
     if (progressive_warmup) {
         progressive_warmup->DemandCompute(key);
         if (const ComputeCache::iterator found = compute_cache.find(key); found != compute_cache.end() && checked())
             return recorded(found->second.get());
     }
-    if(ComputePipeline* reused=TryReuseCompute(key,shader))return recorded(reused);
+    if(ComputePipeline* reused=TryReuseCompute(command, key, shader))return recorded(reused);
     const auto [pair, is_new]{compute_cache.try_emplace(key)};
     std::unique_ptr<ComputePipeline>& pipeline{pair->second};
     if (!is_new) {
         return recorded(pipeline.get());
     }
-    pipeline = CreateComputePipeline(key, shader);
+    pipeline = CreateComputePipeline(command, key, shader);
     return recorded(pipeline.get());
 }
 
@@ -1262,10 +1257,12 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     if(const char* output=std::getenv("NXEMU_NXSHADER_RUNTIME_REPORT");output && *output)
         runtime_report=std::make_unique<VideoCommon::ShaderProfile::Runtime::Report>(std::filesystem::u8path(output));
     const VkPhysicalDeviceProperties native_properties = device.GetPhysical().GetProperties();
+    const bool color_inputs = device.SupportsColorAttachmentFetch() &&
+                              videoSettings.barrier_feedback_loops;
     const std::string layout_key = VideoCommon::ShaderProfile::VulkanLayoutKey(
         texture_cache.GetRuntime().Bindless() != nullptr, device.GetDriverID(),
         device.GetDriverVersion(),
-        {reinterpret_cast<const char*>(native_properties.pipelineCacheUUID), VK_UUID_SIZE}) +
+        {reinterpret_cast<const char*>(native_properties.pipelineCacheUUID), VK_UUID_SIZE}, color_inputs) +
         "-" + std::to_string(graphics_host_info.direct_texture_threshold);
     // The .nxc stores guest environments, recompiled for the active layout.
     pipeline_cache_filename = base_dir / "vulkan.nxc";
@@ -1673,6 +1670,7 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         const std::string profile_hash=VideoCommon::ShaderProfile::ResourceSha256(profile_bytes);
         flags |= u32(texture_cache.GetRuntime().Bindless() != nullptr) << bit++;
         flags |= graphics_host_info.direct_texture_threshold << bit;
+        flags |= u32(color_inputs) << 31;
         import_stamp=VideoCommon::ShaderProfile::ImportIdentity(profile_hash,content_identity,title_id,flags,CACHE_VERSION);
         integration_stamp=import_stamp.empty()?VideoCommon::ShaderProfile::ResourceSha256(
             "local-unidentified-integration-1:"+profile_hash+":"+std::to_string(title_id)+":"+std::to_string(flags)+":"+std::to_string(CACHE_VERSION)):import_stamp;
@@ -2539,7 +2537,7 @@ bool PipelineCache::QueueGraphicsPipeline(const GraphicsPipelineCacheKey& key) {
         }
     }
     std::shared_ptr<const VideoCommon::GraphicsEnvironment::Snapshot> snapshot = VideoCommon::GraphicsEnvironment::CaptureSnapshot(
-        *maxwell3d, *gpu_memory, stage_mask, snapshot_cache);
+        *maxwell3d, *gpu_memory, *ir_draw, stage_mask, snapshot_cache);
     if (!snapshot) {
         return false;
     }
@@ -2732,12 +2730,13 @@ bool PipelineCache::TryReuseGraphics() {
     return false;
 }
 
-ComputePipeline* PipelineCache::TryReuseCompute(ComputePipelineCacheKey& key,const ShaderInfo* shader) {
+ComputePipeline* PipelineCache::TryReuseCompute(const VideoCommon::IR::ComputeCommand& qmd,
+                                                ComputePipelineCacheKey& key,
+                                                const ShaderInfo* shader) {
     if(foreign_compute.empty())return nullptr;
     const ForeignComputeMap::iterator found=foreign_compute.find(WithoutSizes(key));
     if(found==foreign_compute.end())return nullptr;
-    const Tegra::Engines::KeplerCompute::LaunchParams& qmd=kepler_compute->launch_description;
-    ComputeEnvironment live{*kepler_compute,*gpu_memory,kepler_compute->regs.code_loc.Address(),qmd.program_start};
+    ComputeEnvironment live{qmd, *gpu_memory, qmd.program_base, qmd.program_start};
     live.SetCachedCode(shader->code,shader->size_bytes);
     live.SetQueryRecording(false);
     for(const std::shared_ptr<ForeignCompute> candidate:found->second) {
@@ -2824,14 +2823,15 @@ bool PipelineCache::CheckSyntheticGraphics(std::shared_ptr<GraphicsPipeline> pip
     return false;
 }
 
-bool PipelineCache::CheckSyntheticCompute(const ComputePipelineCacheKey& key, const ShaderInfo* shader) {
+bool PipelineCache::CheckSyntheticCompute(const VideoCommon::IR::ComputeCommand& qmd,
+                                          const ComputePipelineCacheKey& key,
+                                          const ShaderInfo* shader) {
     const SyntheticComputeMap::iterator found = synthetic_compute.find(key);
     if (found == synthetic_compute.end()) return true;
     const SyntheticCompute check = std::move(found->second);
     synthetic_compute.erase(found);
     const VideoCommon::FileEnvironment synthetic = check.env.Expand();
-    const Tegra::Engines::KeplerCompute::LaunchParams& qmd = kepler_compute->launch_description;
-    ComputeEnvironment live{*kepler_compute, *gpu_memory, kepler_compute->regs.code_loc.Address(), qmd.program_start};
+    ComputeEnvironment live{qmd, *gpu_memory, qmd.program_base, qmd.program_start};
     live.SetCachedCode(shader->code, shader->size_bytes);
     live.SetQueryRecording(false);
     const bool relocatable = program_equivalence.CanRebase(synthetic.ProgramStorage(), synthetic.ShaderStage(),
@@ -3307,9 +3307,13 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         }
     }
     const bool vtg_replaces_stages{vtg_info && !vtg_info->is_transform_feedback};
-    const bool reads_color_attachments{device.SupportsColorAttachmentFetch() &&
-                                       videoSettings.barrier_feedback_loops &&
-                                       !vtg_replaces_stages};
+    const size_t num_colors = std::ranges::count_if(key.state.color_formats, [](u32 format) {
+        return static_cast<Tegra::RenderTargetFormat>(format) != Tegra::RenderTargetFormat::NONE;
+    });
+    const bool reads_color_attachments =
+        videoSettings.barrier_feedback_loops && !vtg_replaces_stages &&
+        device.UseColorInputs(num_colors, device.SupportedSampleCount(
+                                              MaxwellToVK::MsaaMode(key.state.msaa_mode)));
     u32 screen_position_generics{};
     const auto is_emitted_stage = [&](size_t index) {
         const bool is_emulated_stage = layer_source_program != nullptr &&
@@ -3544,10 +3548,10 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(bool urg
 }
 
 std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
-    const ComputePipelineCacheKey& key, const ShaderInfo* shader) {
-    const GPUVAddr program_base{kepler_compute->regs.code_loc.Address()};
-    const Tegra::Engines::KeplerCompute::LaunchParams& qmd{kepler_compute->launch_description};
-    ComputeEnvironment env{*kepler_compute, *gpu_memory, program_base, qmd.program_start};
+    const VideoCommon::IR::ComputeCommand& qmd, const ComputePipelineCacheKey& key,
+    const ShaderInfo* shader) {
+    const GPUVAddr program_base{qmd.program_base};
+    ComputeEnvironment env{qmd, *gpu_memory, program_base, qmd.program_start};
     env.SetCachedSize(shader->size_bytes);
 
     main_pools.ReleaseContents();

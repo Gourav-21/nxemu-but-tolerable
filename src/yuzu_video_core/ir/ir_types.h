@@ -188,6 +188,39 @@ enum class VertexLayout : std::uint8_t {
     A8 = 0x34,
 };
 
+[[nodiscard]] constexpr std::uint32_t VertexLayoutSizeBytes(VertexLayout layout) noexcept {
+    switch (layout) {
+    case VertexLayout::R32G32B32A32:
+        return 16;
+    case VertexLayout::R32G32B32:
+        return 12;
+    case VertexLayout::R16G16B16A16:
+    case VertexLayout::R32G32:
+        return 8;
+    case VertexLayout::R16G16B16:
+        return 6;
+    case VertexLayout::R8G8B8A8:
+    case VertexLayout::X8B8G8R8:
+    case VertexLayout::R16G16:
+    case VertexLayout::R32:
+    case VertexLayout::A2B10G10R10:
+    case VertexLayout::B10G11R11:
+        return 4;
+    case VertexLayout::R8G8B8:
+        return 3;
+    case VertexLayout::R8G8:
+    case VertexLayout::G8R8:
+    case VertexLayout::R16:
+        return 2;
+    case VertexLayout::R8:
+    case VertexLayout::A8:
+        return 1;
+    case VertexLayout::None:
+        return 0;
+    }
+    return 0;
+}
+
 /// How the bits of a vertex attribute become the number the shader reads
 enum class VertexNumeric : std::uint8_t {
     None,
@@ -238,6 +271,40 @@ enum class SurfaceKind : std::uint8_t {
     Volume,  ///< slices of one 3D surface
 };
 
+/// Queries may run between draws, after state changes that have not produced a draw block.
+struct FeedbackState {
+    struct Buffer {
+        std::uint32_t stream;
+        std::uint32_t stride;
+        bool enable;
+    };
+    std::array<Buffer, 4> buffers;
+    Topology topology;
+    bool enabled;
+};
+
+struct Predicate {
+    enum class Mode { Disabled, Conditional, IfEqual, IfNotEqual };
+    GpuAddress address;
+    Mode mode;
+};
+
+struct ClearCommand {
+    std::array<float, 4> color;
+    float depth_value;
+    std::int32_t stencil_value;
+    std::uint32_t layer;
+    std::uint32_t layer_count;
+    std::uint32_t target;
+    std::uint32_t target_count;
+    std::uint32_t color_mask; ///< RGBA, low bit first
+    bool depth;
+    bool stencil;
+    bool use_scissor;
+    bool viewport_clip;
+    bool upper_left;
+};
+
 struct TargetsBlock {
     struct Surface {
         GpuAddress address; ///< 0: no target in this slot
@@ -253,7 +320,15 @@ struct TargetsBlock {
         std::uint8_t block_bytes_log2;
         std::uint8_t block_rows_log2;
         std::uint8_t block_slices_log2;
-        std::uint8_t pad[3];
+        std::uint8_t offset_clip; ///< A shifted render area cannot describe the whole mip.
+        std::uint8_t pad[2];
+
+        /// The framebuffer leaves out a slot with no address or no size: the texture cache
+        /// creates no image for it. The pipeline must count the same attachments.
+        [[nodiscard]] constexpr bool HasAttachment() const noexcept {
+            return address != 0 && width != 0 && height != 0 &&
+                   (tiling == SurfaceTiling::Linear || layers != 0);
+        }
     };
     static constexpr std::size_t MaxColors = 8;
 
@@ -274,6 +349,31 @@ struct TargetsBlock {
     VideoCore::Surface::PixelFormat depth_format; ///< same, Invalid without depth/stencil
     /// Bit i is set when the fourth component of output i is padding, not alpha
     std::uint32_t opaque_outputs;
+
+    /// A single block-linear color layer can include padding up to the end of a GOB.
+    /// The cache must still check the tiled footprint before sharing a physical image.
+    [[nodiscard]] constexpr bool HasPaddedRow(const Surface& target,
+                                              std::uint32_t texel_bytes) const noexcept {
+        if (target.offset_clip || target.tiling != SurfaceTiling::Block ||
+            target.kind != SurfaceKind::Layered ||
+            target.layers != 1 || color_samples != 1 || target.block_slices_log2 != 0 ||
+            target.block_bytes_log2 != 6 || render_width == 0 || render_width >= target.width ||
+            render_height == 0 || render_height != target.height || texel_bytes == 0) {
+            return false;
+        }
+        const std::uint64_t row = std::uint64_t{render_width} * texel_bytes;
+        return ((row + 63) & ~std::uint64_t{63}) == std::uint64_t{target.width} * texel_bytes;
+    }
+
+    /// Returns render_width when anchored at x == 0, or 0 (unbounded) when shifted.
+    [[nodiscard]] constexpr std::uint32_t WriteBoundsWidth() const noexcept {
+        for (const Surface& color : colors) {
+            if (color.address != 0 && color.offset_clip != 0) {
+                return 0;
+            }
+        }
+        return render_width;
+    }
 };
 
 /// Rectangles in guest pixels, from the top left corner of the targets, rows going down
@@ -441,7 +541,8 @@ struct ResourceTablesBlock {
     std::uint32_t last_sampler; ///< same, the one of images when they are linked
     /// 1: the sampler index of a handle is its image index
     std::uint32_t linked_samplers;
-    std::uint32_t pad;
+    std::uint32_t texture_buffer_index;
+    std::array<std::uint32_t, 8> passthrough_mask;
 };
 
 /// Captures of shader outputs in buffers. All zero when it is off.
@@ -488,6 +589,10 @@ static_assert(std::tuple_size_v<BlockTypes> == NumBlockKinds);
 /// One bit per BlockKind
 using KindMask = std::uint16_t;
 constexpr KindMask AllKinds = (1U << NumBlockKinds) - 1;
+/// Bit of RegisterUse set on plain IR registers that no GPU-thread consumer reads from
+/// Maxwell3D::regs outside verify/stress/capture/probe/recipe paths.
+constexpr KindMask IrOnlyBit = 0x1000;
+static_assert((AllKinds & IrOnlyBit) == 0);
 constexpr KindMask KindBit(BlockKind kind) {
     return static_cast<KindMask>(1U << static_cast<unsigned>(kind));
 }
@@ -556,7 +661,7 @@ static_assert([]<typename... Blocks>(const std::tuple<Blocks...>*) {
 }(static_cast<const BlockTypes*>(nullptr)));
 static_assert(sizeof(RasterBlock) == 52 && sizeof(DepthStencilBlock) == 48 &&
                   sizeof(BlendBlock) == 88 && sizeof(VertexInputBlock) == 388 &&
-                  sizeof(ResourceTablesBlock) == 32 && sizeof(TransformFeedbackBlock) == 648,
+                  sizeof(ResourceTablesBlock) == 64 && sizeof(TransformFeedbackBlock) == 648,
               "Blocks have no hidden padding");
 
 // Uniform buffers are not a block: they change on most draws (76 % in TOTK, nearly every

@@ -7,8 +7,8 @@
 #include <thread>
 
 #include "core/hle/result.h"
-#include "yuzu_audio_core/audio_manager.h"
-#include "yuzu_common/thread.h"
+#include "core/audio/audio_manager.h"
+#include "common/thread.h"
 
 namespace Common {
 void SetCurrentThreadName(const char*) {}

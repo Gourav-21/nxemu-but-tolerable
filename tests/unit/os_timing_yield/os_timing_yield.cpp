@@ -11,7 +11,7 @@
 #include "os_settings.h"
 
 #if defined(_M_X64) || defined(__x86_64__) || defined(ARCHITECTURE_x86_64)
-#include "yuzu_common/x64/cpu_detect.h"
+#include "common/x64/cpu_detect.h"
 #include "yuzu_common/common_types.h"
 #include "nxemu-os/core/x64/cpu_wait.h"
 #endif
@@ -69,6 +69,9 @@ void RunCoreTimingScenario(bool allow_cpu_hle) {
 
         std::unique_lock lk{m};
         const bool ok = cv.wait_for(lk, std::chrono::seconds{2}, [&] { return fired >= target; });
+        // The event keeps firing: its callback, run under the timing lock that a waiting
+        // unschedule takes, would block on m.
+        lk.unlock();
         Require(ok, "Periodic 140us CoreTiming events did not fire in time");
         timing.UnscheduleEvent(evt, Core::Timing::UnscheduleEventType::Wait);
     }

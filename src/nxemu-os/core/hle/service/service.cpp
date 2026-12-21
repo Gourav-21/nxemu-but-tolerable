@@ -4,7 +4,7 @@
 #include <fmt/format.h>
 #include "yuzu_common/assert_format.h"
 #include "yuzu_common/logging/log.h"
-#include "yuzu_common/scope_exit.h"
+#include "common/scope_exit.h"
 #include "yuzu_common/common_types.h"
 #include "core/core.h"
 #include "core/hle/ipc.h"
@@ -127,12 +127,8 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
     {
     case IPC::CommandType::Close:
     case IPC::CommandType::TIPC_Close:
-    {
-        IPC::ResponseBuilder rb{ctx, 2};
-        rb.Push(ResultSuccess);
         result = IPC::ResultSessionClosed;
         break;
-    }
     case IPC::CommandType::ControlWithContext:
     case IPC::CommandType::Control: {
         system.ServiceManager().InvokeControlRequest(ctx);

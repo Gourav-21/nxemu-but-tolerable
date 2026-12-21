@@ -16,7 +16,7 @@
 
 #include <boost/container/small_vector.hpp>
 
-#include "yuzu_common/cityhash.h"
+#include "common/cityhash.h"
 #include "yuzu_common/common_types.h"
 #include "yuzu_common/logging/log.h"
 #include "yuzu_shader_recompiler/backend/spirv/emit_spirv.h"
@@ -152,6 +152,7 @@ void RasterizerMetal::ConfigureGraphicsResources(
             .mapping = gpu_memory->MappingGeneration(),
             .buffer_binding = m_buffer_cache.BindingSignal(),
             .buffer_content = m_buffer_cache.ContentSignal(),
+            .engine_write = m_buffer_cache.EngineWriteSignal(),
             .view_binding = m_texture_cache.GraphicsTablesTracked()
                                 ? m_texture_cache.ViewBindingSignal()
                                 : 0,

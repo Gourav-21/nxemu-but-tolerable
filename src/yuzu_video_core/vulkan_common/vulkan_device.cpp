@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "video_settings.h"
-#include "yuzu_common/literals.h"
+#include "common/literals.h"
 #include "yuzu_common/common_types.h"
 #include "common/polyfill_ranges.h"
 #include "yuzu_common/assert_format.h"
@@ -1314,6 +1314,11 @@ bool Device::GetSuitability(bool requires_swapchain)
         properties.subgroup_size_control.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES;
         SetNext(next, properties.subgroup_size_control);
     }
+    if (extensions.multi_draw)
+    {
+        properties.multi_draw.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTI_DRAW_PROPERTIES_EXT;
+        SetNext(next, properties.multi_draw);
+    }
     if (extensions.transform_feedback)
     {
         properties.transform_feedback.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_PROPERTIES_EXT;
@@ -1503,12 +1508,21 @@ u64 Device::GetDeviceMemoryUsage() const
     budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
     budget.pNext = nullptr;
     physical.GetMemoryProperties(&budget);
-    u64 result{};
+    u64 usage{};
+    u64 heap_budget{};
     for (const size_t heap : valid_heap_memory)
     {
-        result += budget.heapUsage[heap];
+        usage += budget.heapUsage[heap];
+        heap_budget += budget.heapBudget[heap];
     }
-    return result;
+    if (!is_integrated || heap_budget >= device_access_memory)
+    {
+        return usage;
+    }
+    // An integrated GPU's budget falls as anything in the system takes memory, which the usage
+    // does not count.
+    const u64 limit_outside_budget = device_access_memory - heap_budget;
+    return usage + limit_outside_budget;
 }
 
 void Device::CollectPhysicalMemoryInfo()

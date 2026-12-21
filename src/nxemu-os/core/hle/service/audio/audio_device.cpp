@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "yuzu_audio_core/audio_core.h"
+#include "core/audio/audio_core.h"
 #include "yuzu_common/string_util.h"
 #include "yuzu_common/logging/log.h"
 #include "core/hle/service/audio/audio_device.h"
@@ -171,7 +171,7 @@ Result IAudioDevice::QueryAudioDeviceOutputEvent(OutCopyHandle<Kernel::KReadable
 }
 
 Result IAudioDevice::GetActiveChannelCount(Out<u32> out_active_channel_count) {
-    *out_active_channel_count = system.AudioCore().GetOutputSink().GetGuestChannels();
+    *out_active_channel_count = system.AudioCore().Audio().GuestChannels();
     LOG_DEBUG(Service_Audio, "called. Channels={}", *out_active_channel_count);
     R_SUCCEED();
 }

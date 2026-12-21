@@ -13,7 +13,7 @@
 
 #include "common/alignment.h"
 #include "common/div_ceil.h"
-#include "yuzu_common/literals.h"
+#include "common/literals.h"
 #include "yuzu_common/common_types.h"
 #include "yuzu_common/logging/log.h"
 #include "yuzu_shader_recompiler/backend/spirv/emit_spirv.h"
@@ -882,8 +882,9 @@ bool BufferCacheRuntime::CanReorderUpload(const Buffer& buffer,
     }
     // Only safe when nothing in the submission being recorded reads the destination range.
     // WorkerBeginUpload() already emits a queue-level barrier before reordered copies.
-    return std::ranges::none_of(copies, [&buffer](const VideoCommon::BufferCopy& copy) {
-        return buffer.IsRegionUsed(copy.dst_offset, copy.size);
+    return std::ranges::all_of(copies, [&buffer](const VideoCommon::BufferCopy& copy) {
+        const VideoCommon::IR::BufferAccess dst = copy.Destination();
+        return dst.Fits(buffer.SizeBytes()) && !buffer.IsRegionUsed(dst.offset, dst.size);
     });
 }
 

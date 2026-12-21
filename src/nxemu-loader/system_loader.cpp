@@ -29,7 +29,7 @@
 #include "loader_settings_identifiers.h"
 #include "rom_info.h"
 #include "yuzu_common/fs/path_util.h"
-#include "yuzu_common/hex_util.h"
+#include "common/hex_util.h"
 #include "yuzu_common/common_types.h"
 #include <algorithm>
 #include <atomic>

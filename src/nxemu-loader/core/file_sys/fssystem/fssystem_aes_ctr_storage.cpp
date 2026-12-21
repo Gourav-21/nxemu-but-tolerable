@@ -13,7 +13,7 @@
 #include "core/file_sys/fssystem/fssystem_aes_ctr_storage.h"
 #include "core/file_sys/fssystem/fssystem_utility.h"
 #include "common/alignment.h"
-#include "yuzu_common/swap.h"
+#include "common/swap.h"
 #include "common/asserts.h"
 
 namespace FileSys {

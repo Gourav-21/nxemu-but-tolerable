@@ -109,7 +109,7 @@ endif()
 # ============================================================
 set(VERSION_SOURCE_DIR "${CMAKE_SOURCE_DIR}")
 set(VERSION_OUTPUT_DIR "${CMAKE_BINARY_DIR}/generated")
-set(VERSION_MODULES nxemu-core nxemu-cpu nxemu-input nxemu-loader nxemu-os nxemu-video)
+set(VERSION_MODULES nxemu-audio nxemu-core nxemu-cpu nxemu-input nxemu-loader nxemu-os nxemu-video)
 include(generate_version_header)
 
 set(_nxemu_version_headers)
@@ -158,7 +158,7 @@ add_subdirectory(src/network)
 add_subdirectory(src/yuzu_common)
 add_subdirectory(src/yuzu_shader_recompiler)
 add_subdirectory(src/yuzu_video_core)
-add_subdirectory(src/yuzu_audio_core)
+add_subdirectory(src/nxemu-audio)
 add_subdirectory(src/nxemu-core)
 add_subdirectory(src/nxemu-cpu)
 add_subdirectory(src/nxemu-input)
@@ -167,7 +167,7 @@ add_subdirectory(src/nxemu-os)
 add_subdirectory(src/nxemu-video)
 nxemu_enable_pgo(nxemu-cpu)
 nxemu_enable_pgo(nxemu-video video_core shader_recompiler)
-nxemu_enable_pgo(nxemu-os yuzu_audio_core)
+nxemu_enable_pgo(nxemu-os)
 if(ANDROID)
     add_subdirectory(src/android/app/src/main/jni)
 endif()
@@ -188,9 +188,9 @@ endif()
 # These targets correspond to projects that import platform.props in nxemu.sln.
 # Do not propagate /GS- to additional dependency targets, examples or tests.
 if(MSVC)
-    foreach(_target nxemu nxemu_ui nxemu_core nxemu-cpu nxemu-input nxemu-loader nxemu-os nxemu-video
+    foreach(_target nxemu nxemu_ui nxemu_core nxemu-audio nxemu-cpu nxemu-input nxemu-loader nxemu-os nxemu-video
             common network yuzu_common shader_recompiler video_core
-            yuzu_audio_core ui_packer bc_decoder discord-rpc lz4 stb_dxt
+            ui_packer bc_decoder discord-rpc lz4 stb_dxt
             fmt nxemu_libusb SDL3-shared rmlui_core freetype enet mcl opus sirit
             libzstd_static zlibstatic minizip Zydis Zycore cubeb speex)
         nxemu_apply_legacy_stack_settings(${_target})
