@@ -89,12 +89,9 @@ jobs:
           $mods = New-Item -ItemType Directory -Force build/package/mods
           Get-ChildItem external/nxemu-switch-mods -Directory | Where-Object { $_.Name.EndsWith(']') } | Copy-Item -Destination $mods -Recurse
           $files = @('bin/x64/Release/nxemu.exe', 'bin/x64/Release/SDL3.dll', 'bin/x64/Release/nxemu.lang', 'config/game_defaults.json', 'bin/x64/Release/modules', 'bin/x64/Release/ui', $mods)
+          if (Test-Path 'build/windows-x64-ninja/external/zlib/Release/libz.dll') { $files += 'build/windows-x64-ninja/external/zlib/Release/libz.dll' }
           if ($env:PGO -eq 'GENERATE') { $files += 'build/windows-x64-ninja/pgo' }
           Compress-Archive -Path $files -DestinationPath "package/$env:PACKAGE.zip" -Force
-          # nxgpureplay is built to be checked, not shipped: leave its symbols out.
-          $symbols = @(Get-ChildItem bin/x64/Release, modules/x64 -Recurse -Filter *.pdb | Where-Object Name -ne 'nxgpureplay.pdb')
-          if ($symbols.Count -eq 0) { throw 'Linker debug symbols were not generated' }
-          Compress-Archive -Path $symbols.FullName -DestinationPath "package/$env:PACKAGE-symbols.zip" -Force
       - name: Check package contents
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -107,7 +104,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PACKAGE }}
-          path: package/${{ env.PACKAGE }}*.zip
+          path: package/${{ env.PACKAGE }}.zip
           if-no-files-found: error
   # The unit tests link the static libraries of the modules: built with PGO, those
   # are /GL objects, and every test executable then ran a whole program code
