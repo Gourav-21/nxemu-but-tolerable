@@ -197,6 +197,7 @@ if(APPLE)
     find_package(ZLIB REQUIRED)
 elseif(NOT TARGET zlibstatic)
     set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "Build zlib example/minigzip programs" FORCE)
+    set(ZLIB_BUILD_TESTING OFF CACHE BOOL "Enable Zlib Examples as tests" FORCE)
     add_subdirectory("${CMAKE_SOURCE_DIR}/external/zlib" "${CMAKE_BINARY_DIR}/external/zlib")
     # Preserve the existing non-Apple behavior.
     set(_nxemu_zlib_src "${CMAKE_SOURCE_DIR}/external/zlib")
