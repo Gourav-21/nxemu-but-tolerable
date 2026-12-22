@@ -46,12 +46,13 @@
     <ClInclude Include="android\performance_hint.h" />
     <ClInclude Include="buffer_cache\buffer_base.h" />
     <ClInclude Include="coherence\manager.h" />
+    <ClInclude Include="coherence\physical_dependencies.h" />
     <ClInclude Include="ir\block_delta.h" />
     <ClInclude Include="ir\buffer_access.h" />
+    <ClInclude Include="ir\buffer_transfer_batch.h" />
     <ClInclude Include="ir\depth_compare.h" />
     <ClInclude Include="ir\draw_blocks.h" />
     <ClInclude Include="ir\transfer_command.h" />
-    <ClInclude Include="ir\access_trace.h" />
     <ClInclude Include="ir\compute_command.h" />
     <ClInclude Include="ir\control_command.h" />
     <ClInclude Include="ir\ir_types.h" />
@@ -195,6 +196,7 @@
     <ClInclude Include="query_cache\query_cache_base.h" />
     <ClInclude Include="query_cache\query_stream.h" />
     <ClInclude Include="query_cache\types.h" />
+    <ClInclude Include="rare_readbacks.h" />
     <ClInclude Include="rasterizer_download_area.h" />
     <ClInclude Include="rasterizer_interface.h" />
     <ClInclude Include="renderer_base.h" />
@@ -220,6 +222,7 @@
     <ClInclude Include="renderer_vulkan\present\window_adapt_pass.h" />
     <ClInclude Include="renderer_vulkan\renderer_vulkan.h" />
     <ClInclude Include="renderer_vulkan\descriptor_copy_cache.h" />
+    <ClInclude Include="renderer_vulkan\upload_order_tracker.h" />
     <ClInclude Include="renderer_vulkan\vk_blit_screen.h" />
     <ClInclude Include="renderer_vulkan\vk_buffer_cache.h" />
     <ClInclude Include="renderer_vulkan\vk_command_pool.h" />
@@ -265,6 +268,7 @@
     <ClInclude Include="textures\bcn.h" />
     <ClInclude Include="textures\decoders.h" />
     <ClInclude Include="textures\texture.h" />
+    <ClInclude Include="textures\unswizzle_workers.h" />
     <ClInclude Include="textures\workers.h" />
     <ClInclude Include="texture_cache\accelerated_swizzle.h" />
     <ClInclude Include="texture_cache\decode_bc.h" />
@@ -337,6 +341,7 @@
     <ClCompile Include="host1x\control.cpp" />
     <ClCompile Include="host1x\ffmpeg\ffmpeg.cpp" />
     <ClCompile Include="coherence\manager.cpp" />
+    <ClCompile Include="coherence\physical_dependencies.cpp" />
     <ClCompile Include="lifetime\resource_lifetime.cpp" />
     <ClCompile Include="ir\maxwell_frontend.cpp" />
     <ClCompile Include="ir\maxwell_lowering.cpp" />
@@ -354,6 +359,7 @@
     <ClCompile Include="memory_manager.cpp" />
     <ClCompile Include="multi_level_page_table.cpp" />
     <ClCompile Include="pointer_windows.cpp" />
+    <ClCompile Include="rare_readbacks.cpp" />
     <ClCompile Include="renderer_base.cpp" />
     <ClCompile Include="renderer_null\null_rasterizer.cpp" />
     <ClCompile Include="renderer_null\renderer_null.cpp" />

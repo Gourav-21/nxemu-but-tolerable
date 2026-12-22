@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,7 @@ class CommandListProcessor;
 
 namespace AudioCore::Renderer {
 
-enum class LightLimiterProcessingMode {
+enum class LightLimiterProcessingMode : u8 {
     Mode0,
     Mode1,
 };
@@ -28,7 +29,7 @@ struct LightLimiterParameterVersion2 {
     /* 0x06 */ std::array<s8, MaxChannels> outputs;
     /* 0x0C */ u16 channel_count_max;
     /* 0x0E */ u16 channel_count;
-    /* 0x0C */ u32 sample_rate;
+    /* 0x10 */ u32 sample_rate;
     /* 0x14 */ s32 look_ahead_time_max;
     /* 0x18 */ s32 attack_time;
     /* 0x1C */ s32 release_time;
@@ -45,6 +46,7 @@ struct LightLimiterParameterVersion2 {
     /* 0x42 */ bool statistics_reset_required;
     /* 0x43 */ LightLimiterProcessingMode processing_mode;
 };
+static_assert(offsetof(LightLimiterParameterVersion2, processing_mode) == 0x43);
 
 struct LightLimiterState {
     std::array<Common::FixedPoint<49, 15>, MaxChannels> samples_average;
@@ -60,88 +62,30 @@ struct LightLimiterStatistics {
 static_assert(sizeof(LightLimiterStatistics) == 0x30,
               "LightLimiterStatistics has the wrong size!");
 
-/**
- * AudioRenderer command for limiting volume between a high and low threshold.
- * Version 1.
- */
 struct LightLimiterVersion1Command : CommandHeader {
-    /**
-     * Print this command's information to a string.
-     *
-     * @param processor - The CommandListProcessor processing this command.
-     * @param string    - The string to print into.
-     */
     void Dump(const AudioRenderer::CommandListProcessor& processor, std::string& string);
-
-    /**
-     * Process this command.
-     *
-     * @param processor - The CommandListProcessor processing this command.
-     */
     void Process(const AudioRenderer::CommandListProcessor& processor);
-
-    /**
-     * Verify this command's data is valid.
-     *
-     * @param processor - The CommandListProcessor processing this command.
-     * @return True if the command is valid, otherwise false.
-     */
     bool Verify(const AudioRenderer::CommandListProcessor& processor);
 
-    /// Input mix buffer offsets for each channel
     std::array<s16, MaxChannels> inputs;
-    /// Output mix buffer offsets for each channel
     std::array<s16, MaxChannels> outputs;
-    /// Input parameters
     LightLimiterParameterVersion2 parameter;
-    /// State, updated each call
     WorkbufferOffset state{NoWorkbufferOffset};
-    /// Game-supplied workbuffer (Unused)
-    CpuAddr workbuffer;
-    /// Is this effect enabled?
+    CpuAddr workbuffer; // Unused
     bool effect_enabled;
 };
 
-/**
- * AudioRenderer command for limiting volume between a high and low threshold.
- * Version 2 with output statistics.
- */
 struct LightLimiterVersion2Command : CommandHeader {
-    /**
-     * Print this command's information to a string.
-     *
-     * @param processor - The CommandListProcessor processing this command.
-     * @param string    - The string to print into.
-     */
     void Dump(const AudioRenderer::CommandListProcessor& processor, std::string& string);
-
-    /**
-     * Process this command.
-     *
-     * @param processor - The CommandListProcessor processing this command.
-     */
     void Process(const AudioRenderer::CommandListProcessor& processor);
-
-    /**
-     * Verify this command's data is valid.
-     *
-     * @param processor - The CommandListProcessor processing this command.
-     */
     bool Verify(const AudioRenderer::CommandListProcessor& processor);
 
-    /// Input mix buffer offsets for each channel
     std::array<s16, MaxChannels> inputs;
-    /// Output mix buffer offsets for each channel
     std::array<s16, MaxChannels> outputs;
-    /// Input parameters
     LightLimiterParameterVersion2 parameter;
-    /// State, updated each call
     WorkbufferOffset state{NoWorkbufferOffset};
-    /// Game-supplied workbuffer (Unused)
-    CpuAddr workbuffer;
-    /// Optional statistics, sent back to the sysmodule
-    WorkbufferOffset result_state{NoWorkbufferOffset};
-    /// Is this effect enabled?
+    CpuAddr workbuffer; // Unused
+    WorkbufferOffset result_state{NoWorkbufferOffset}; // Sent back to the sysmodule
     bool effect_enabled;
 };
 

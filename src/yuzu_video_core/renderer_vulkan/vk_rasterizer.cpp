@@ -7,7 +7,6 @@
 #include <limits>
 #include <memory>
 #include <mutex>
-#include "yuzu_video_core/ir/access_trace.h"
 #include "yuzu_video_core/ir/maxwell_frontend.h"
 #include "yuzu_video_core/renderer_vulkan/present/scale_trace.h"
 #include "yuzu_video_core/renderer_vulkan/present/scale_capture.h"
@@ -161,7 +160,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     fence_manager.SetLifetimeManager(&lifetime_manager);
     texture_cache.SetCoherenceManager(&coherence_manager, coherence_mode);
     query_cache.SetCoherenceManager(&coherence_manager);
-    if (coherence_mode != VideoCommon::Coherence::ManagerMode::Off) {
+    if (coherence_mode != VideoCommon::Coherence::ManagerMode::Off ||
+        coherence_manager.DependenciesEnabled()) {
         device_memory.SetCoherenceManager(&coherence_manager);
     }
 }
@@ -250,6 +250,17 @@ void RasterizerVulkan::PrepareDraw(DrawArguments arguments, Func&& draw_func) {
     buffer_cache_runtime.BeginIndexBinding(is_indexed && !is_indirect_draw &&
                                            !pipeline->IsVtgAsCompute() &&
                                            !pipeline->IsTransformFeedbackEmulated());
+    VideoCommon::Coherence::ScopedDependencyCommand dep_cmd;
+    if (coherence_manager.DependenciesEnabled()) [[unlikely]] {
+        dep_cmd.Begin(&coherence_manager.Dependencies(),
+                      VideoCommon::Coherence::CommandDescriptor{
+                          .kind = is_indirect_draw ? VideoCommon::Coherence::CommandClass::DrawIndirect
+                                                   : VideoCommon::Coherence::CommandClass::Draw,
+                          .tick = scheduler.CurrentTick(),
+                          .mapping_gen = coherence_manager.MappingGeneration(),
+                          .gpu_mapping_gen = gpu_memory ? gpu_memory->MappingGeneration() : 0,
+                      });
+    }
     pipeline->Configure(is_indexed, is_indirect_draw);
     image_write_stages |= pipeline->ImageWriteStages();
 
@@ -595,6 +606,9 @@ void RasterizerVulkan::DrawTexture(const VideoCommon::IR::DrawTextureCommand& dr
     }
     blit_image.BlitColor(framebuffer, texture.RenderTarget(), texture.ImageHandle(),
                          sampler->Handle(), dst_region, src_region, src_size, scissor);
+    if (coherence_manager.DependenciesEnabled()) [[unlikely]] {
+        texture_cache.RecordDrawTextureAccesses(scheduler.CurrentTick(), texture);
+    }
     texture_cache.MarkRenderTargetsWritten(~0U, false);
 }
 
@@ -621,9 +635,6 @@ void RasterizerVulkan::Clear(const VideoCommon::IR::ClearCommand& command) {
         texture_cache.MarkRenderTargetsWritten(~0U, true);
     };
     texture_cache.UpdateRenderTargets(true, &command);
-    if (VideoCommon::IR::GetMode() == VideoCommon::IR::Mode::Verify) [[unlikely]] {
-        texture_cache.TraceClear(scheduler.CurrentTick(), command);
-    }
     const Framebuffer* framebuffer = texture_cache.GetFramebuffer();
     const VkExtent2D render_area = framebuffer->RenderArea();
     const u32 color_write_mask = use_color ? (1U << command.target) : 0;
@@ -656,6 +667,10 @@ void RasterizerVulkan::Clear(const VideoCommon::IR::ClearCommand& command) {
         .width = std::min(clear_rect.rect.extent.width, render_area.width),
         .height = std::min(clear_rect.rect.extent.height, render_area.height),
     };
+    if (coherence_manager.DependenciesEnabled() && clear_rect.rect.extent.width &&
+        clear_rect.rect.extent.height && layer_count) [[unlikely]] {
+        texture_cache.RecordClearAccesses(scheduler.CurrentTick(), command);
+    }
 
     const bool clears_whole_pass =
         clear_rect.rect.offset.x == 0 && clear_rect.rect.offset.y == 0 &&
@@ -819,10 +834,22 @@ void RasterizerVulkan::DispatchCompute(const VideoCommon::IR::ComputeCommand& co
         scheduler.Flush();
     }
     std::scoped_lock lock{texture_cache.mutex, buffer_cache.mutex};
-    pipeline->Configure(command, *gpu_memory, scheduler, buffer_cache, texture_cache);
-    if (pipeline->WritesImages()) {
-        image_write_stages |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    VideoCommon::Coherence::ScopedDependencyCommand dep_cmd;
+    if (coherence_manager.DependenciesEnabled()) [[unlikely]] {
+        dep_cmd.Begin(&coherence_manager.Dependencies(),
+                      VideoCommon::Coherence::CommandDescriptor{
+                          .kind = command.indirect_address
+                                      ? VideoCommon::Coherence::CommandClass::ComputeIndirect
+                                      : VideoCommon::Coherence::CommandClass::Compute,
+                          .tick = scheduler.CurrentTick(),
+                          .mapping_gen = coherence_manager.MappingGeneration(),
+                          .gpu_mapping_gen = gpu_memory ? gpu_memory->MappingGeneration() : 0,
+                      });
     }
+    pipeline->Configure(command, *gpu_memory, scheduler, buffer_cache, texture_cache);
+    // ComputeMemoryBarrier below already publishes COMPUTE_SHADER_BIT SHADER_WRITE_BIT to
+    // ALL_COMMANDS_BIT (MEMORY_READ | MEMORY_WRITE), so compute image writes do not need to be
+    // deferred into image_write_stages for a redundant FragmentBarrier/TiledCacheBarrier pass.
     SCOPE_EXIT {
         buffer_cache.CopySparseWrites();
     };
@@ -844,20 +871,26 @@ void RasterizerVulkan::DispatchCompute(const VideoCommon::IR::ComputeCommand& co
         // The dispatch reads its parameters later in this command buffer. An upload reordered
         // before it would replace parameters an earlier shader wrote.
         buffer->MarkUsage(offset, argument_bytes);
-        scheduler.RequestOutsideRenderPassOperationContext();
+        const bool ended_rp =
+            scheduler.RequestOutsideRenderPassOperationContext(IdleBarrierStages());
+        const bool was_idle = ended_rp || scheduler.IsExecutionIdle();
         scheduler.Record([pipeline, indirect_buffer = buffer->Handle(),
                           indirect_offset = offset](vk::CommandBuffer cmdbuf) {
             if (pipeline->HasBuildFailed()) {
                 return;
             }
             cmdbuf.DispatchIndirect(indirect_buffer, indirect_offset);
-            Scheduler::ComputeMemoryBarrier(cmdbuf);
+            Scheduler::ComputeMemoryBarrier(cmdbuf, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT);
         });
+        if (was_idle) {
+            scheduler.MarkExecutionIdle();
+        }
         pipeline->FinishRuntimeImageWrites(scheduler, texture_cache);
         update_images_written_by_buffers();
         return;
     }
-    scheduler.RequestOutsideRenderPassOperationContext();
+    const bool ended_rp = scheduler.RequestOutsideRenderPassOperationContext(IdleBarrierStages());
+    const bool was_idle = ended_rp || scheduler.IsExecutionIdle();
     scheduler.Record([pipeline, dim = command.grid](vk::CommandBuffer cmdbuf) {
         if (pipeline->HasBuildFailed()) {
             return;
@@ -865,6 +898,9 @@ void RasterizerVulkan::DispatchCompute(const VideoCommon::IR::ComputeCommand& co
         cmdbuf.Dispatch(dim[0], dim[1], dim[2]);
         Scheduler::ComputeMemoryBarrier(cmdbuf);
     });
+    if (was_idle) {
+        scheduler.MarkExecutionIdle();
+    }
     pipeline->FinishRuntimeImageWrites(scheduler, texture_cache);
     update_images_written_by_buffers();
 }
@@ -879,14 +915,8 @@ void RasterizerVulkan::ResetCounter(VideoCommon::QueryType type) {
 
 void RasterizerVulkan::Query(const VideoCommon::IR::QueryCommand& command) {
     const auto& [gpu_addr, type, flags, payload, subreport] = command;
-    if (VideoCommon::IR::GetMode() == VideoCommon::IR::Mode::Verify && gpu_memory) [[unlikely]] {
-        using Trace = VideoCommon::IR::AccessTrace;
-        Trace& trace = VideoCommon::IR::VerificationTrace();
-        const u64 bytes = True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout) ? 16 : 4;
-        trace.Guest(trace.Begin(gpu_memory->MappingGeneration(), scheduler.CurrentTick()),
-                    *gpu_memory, gpu_addr, bytes, Trace::Intent::Write, Trace::Stage::Query);
-    }
-    query_cache.CounterReport(gpu_addr, type, flags, payload, subreport);
+    query_cache.CounterReport(gpu_addr, type, flags, payload, subreport,
+                              coherence_manager.DependenciesEnabled() ? scheduler.CurrentTick() : 0);
 }
 
 void RasterizerVulkan::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr gpu_addr,
@@ -1263,6 +1293,11 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
     }
 
     pipeline_cache.InvalidateRegion(addr, size);
+    if (caches != VideoCommon::CacheType::None) {
+        // Direct CPU fault handled without deferring to GPUDirtyMemoryManager / OnCacheInvalidation.
+        coherence_manager.RecordDeviceWrite(device_memory, addr, size,
+                                            [&] { return scheduler.CurrentTick(); });
+    }
     return false;
 }
 
@@ -1356,7 +1391,7 @@ void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
     }
     {
         std::scoped_lock lock{buffer_cache.mutex};
-        buffer_cache.WriteMemory(addr, size);
+        buffer_cache.InvalidateMemory(addr, size);
     }
     pipeline_cache.OnCacheInvalidation(addr, size);
 }
@@ -1417,6 +1452,9 @@ void RasterizerVulkan::ReleaseDrawLocks() {
 }
 
 void RasterizerVulkan::WaitForIdle() {
+    if (coherence_manager.DependenciesEnabled()) [[unlikely]] {
+        coherence_manager.Dependencies().RecordBarrier(scheduler.CurrentTick());
+    }
     query_cache.NotifyWFI();
 
     // Ending a render pass publishes its attachments, and dispatches, copies and uploads publish
@@ -1424,8 +1462,19 @@ void RasterizerVulkan::WaitForIdle() {
     // memory barrier; otherwise an execution barrier orders earlier reads before later writes,
     // folded into EndRenderPass when a render pass is active.
     if (has_storage_writes) {
-        scheduler.RequestOutsideRenderPassOperationContext();
-        IdleBarrier(true);
+        static constexpr VkMemoryBarrier WRITE_BARRIER{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+        };
+        if (scheduler.RequestOutsideRenderPassOperationContext(IdleBarrierStages(),
+                                                               &WRITE_BARRIER)) {
+            has_storage_writes = false;
+            image_write_stages = 0;
+        } else {
+            IdleBarrier(true);
+        }
         scheduler.MarkExecutionIdle();
     } else if (scheduler.RequestOutsideRenderPassOperationContext(IdleBarrierStages())) {
         scheduler.MarkExecutionIdle();
@@ -1441,10 +1490,16 @@ VkPipelineStageFlags RasterizerVulkan::IdleBarrierStages() const noexcept {
     // fragment shaders can still read textures or write storage buffers.
     VkPipelineStageFlags flags =
         VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
-        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT |
-        VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT |
-        VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+    // Naming these stages needs their device features. Without them no shader runs there.
+    if (device.IsTessellationShaderSupported()) {
+        flags |= VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT |
+                 VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT;
+    }
+    if (device.IsGeometryShaderSupported()) {
+        flags |= VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT;
+    }
     if (device.IsExtTransformFeedbackSupported()) {
         flags |= VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT;
     }
@@ -1453,6 +1508,9 @@ VkPipelineStageFlags RasterizerVulkan::IdleBarrierStages() const noexcept {
 
 void RasterizerVulkan::IdleBarrier(bool publish_writes) {
     has_storage_writes = false;
+    if (publish_writes) {
+        image_write_stages = 0;
+    }
     const VkPipelineStageFlags flags = IdleBarrierStages();
 
     scheduler.Record([flags, publish_writes](vk::CommandBuffer cmdbuf) {
@@ -1473,8 +1531,36 @@ void RasterizerVulkan::IdleBarrier(bool publish_writes) {
 }
 
 void RasterizerVulkan::FragmentBarrier() {
+    if (coherence_manager.DependenciesEnabled()) [[unlikely]] {
+        coherence_manager.Dependencies().RecordBarrier(scheduler.CurrentTick());
+    }
+    static constexpr VkMemoryBarrier WRITE_BARRIER{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .pNext = nullptr,
+        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+    };
+    static constexpr VkMemoryBarrier IMAGE_WRITE_BARRIER{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .pNext = nullptr,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+    };
+
     // Ending the render pass already makes color/depth attachment writes visible.
-    scheduler.RequestOutsideRenderPassOperationContext();
+    // Fold IdleBarrierStages and any pending shader/storage write visibility into the post-pass
+    // barrier so an immediately following WaitForIdle / invalidate_texture_data_cache does not
+    // emit a second full-pipeline barrier.
+    // The idle stages include every shader stage that can have written an image.
+    const VkMemoryBarrier* const extra_barrier =
+        has_storage_writes ? &WRITE_BARRIER
+                           : (image_write_stages != 0 ? &IMAGE_WRITE_BARRIER : nullptr);
+    if (scheduler.RequestOutsideRenderPassOperationContext(IdleBarrierStages(), extra_barrier)) {
+        has_storage_writes = false;
+        image_write_stages = 0;
+        scheduler.MarkExecutionIdle();
+        return;
+    }
 
     if (image_write_stages == 0) {
         return;
@@ -1484,12 +1570,6 @@ void RasterizerVulkan::FragmentBarrier() {
     // generic graphics stage for the readers.
     static constexpr VkPipelineStageFlags SHADER_STAGES =
         VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-    static constexpr VkMemoryBarrier IMAGE_WRITE_BARRIER{
-        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-        .pNext = nullptr,
-        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-    };
 
     const VkPipelineStageFlags src_stages = image_write_stages;
     image_write_stages = 0;
@@ -1499,6 +1579,9 @@ void RasterizerVulkan::FragmentBarrier() {
 }
 
 void RasterizerVulkan::TiledCacheBarrier() {
+    if (coherence_manager.DependenciesEnabled()) [[unlikely]] {
+        coherence_manager.Dependencies().RecordBarrier(scheduler.CurrentTick());
+    }
     // EndRenderPass publishes previous attachment writes before subsequent guest reads.
     if (device.GetDriverID() == VK_DRIVER_ID_MOLTENVK) {
         scheduler.RequestOutsideRenderPassOperationContext();
@@ -1549,6 +1632,18 @@ void RasterizerVulkan::TickFrame() {
     if (lifetime_manager.GetStats().pending_objects != 0) {
         lifetime_manager.RefreshTimelines();
     }
+    if (coherence_manager.DependenciesEnabled()) [[unlikely]] {
+        VideoCommon::Coherence::PhysicalDependencyTracker& deps = coherence_manager.Dependencies();
+        VideoCommon::TimelinePoint completed{};
+        completed.ticks[static_cast<std::size_t>(VideoCommon::QueueId::Graphics)] =
+            scheduler.GetMasterSemaphore().KnownGpuTick();
+        if (deps.PruneOnCompleteEnabled()) {
+            (void)deps.PruneCompleted(completed);
+        } else {
+            deps.CollectRetiredResources(completed);
+        }
+        deps.RecordFrameSample();
+    }
     fence_manager.TickFrame();
     staging_pool.TickFrame();
     query_cache.ReleaseIdleResultPages();
@@ -1563,6 +1658,29 @@ void RasterizerVulkan::TickFrame() {
 }
 
 bool RasterizerVulkan::AccelerateConditionalRendering() {
+    if (coherence_manager.DependenciesEnabled() && maxwell3d && gpu_memory) [[unlikely]] {
+        const VideoCommon::IR::Predicate predicate = maxwell3d->CurrentPredicate();
+        if (predicate.mode != VideoCommon::IR::Predicate::Mode::Disabled &&
+            predicate.address != 0) {
+            VideoCommon::Coherence::PhysicalDependencyTracker& deps =
+                coherence_manager.Dependencies();
+            const u64 bytes =
+                predicate.mode != VideoCommon::IR::Predicate::Mode::Conditional ? 24 : 8;
+            VideoCommon::Coherence::ScopedDependencyCommand dep_cmd(
+                &deps, VideoCommon::Coherence::CommandDescriptor{
+                           .kind = VideoCommon::Coherence::CommandClass::Query,
+                           .tick = scheduler.CurrentTick(),
+                           .mapping_gen = coherence_manager.MappingGeneration(),
+                           .gpu_mapping_gen = gpu_memory->MappingGeneration(),
+                       });
+            deps.AddGuestAccess(*gpu_memory, device_memory, predicate.address, bytes,
+                                VideoCommon::Coherence::AccessIntent::Read,
+                                VideoCommon::Coherence::AccessStage::Query,
+                                VideoCommon::Coherence::ResourceRef{
+                                    .domain = VideoCommon::Coherence::ResourceDomain::Query,
+                                });
+        }
+    }
     gpu_memory->FlushCaching();
     if (query_cache.AccelerateHostConditionalRendering()) {
         return true;
@@ -1589,6 +1707,19 @@ VideoCore::AccelerateDMAInterface& RasterizerVulkan::AccessAccelerateDMA() {
 
 void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                                 std::span<const u8> memory) {
+    VideoCommon::Coherence::ScopedDependencyCommand dep_cmd;
+    if (coherence_manager.DependenciesEnabled() && gpu_memory) [[unlikely]] {
+        VideoCommon::Coherence::PhysicalDependencyTracker& deps = coherence_manager.Dependencies();
+        dep_cmd.Begin(&deps, VideoCommon::Coherence::CommandDescriptor{
+                                 .kind = VideoCommon::Coherence::CommandClass::InlineUpload,
+                                 .tick = scheduler.CurrentTick(),
+                                 .mapping_gen = coherence_manager.MappingGeneration(),
+                                 .gpu_mapping_gen = gpu_memory->MappingGeneration(),
+                             });
+        deps.AddGuestAccess(*gpu_memory, device_memory, address, copy_size,
+                            VideoCommon::Coherence::AccessIntent::Write,
+                            VideoCommon::Coherence::AccessStage::Transfer);
+    }
     std::optional<DAddr> cpu_addr = gpu_memory->GpuToCpuAddress(address);
     if (!cpu_addr) [[unlikely]] {
         gpu_memory->WriteBlock(address, memory.data(), copy_size);
@@ -1619,6 +1750,9 @@ std::optional<FramebufferTextureInfo> RasterizerVulkan::AccelerateDisplay(
         texture_cache.TryFindFramebufferImageView(config, framebuffer_addr);
     if (!image_view) {
         return {};
+    }
+    if (coherence_manager.DependenciesEnabled()) [[unlikely]] {
+        texture_cache.RecordPresentAccess(scheduler.CurrentTick(), *image_view);
     }
     query_cache.NotifySegment(false);
 
@@ -1818,9 +1952,10 @@ bool AccelerateDMA::DmaBufferImageCopy(const VideoCommon::IR::ImageCopy& copy_in
         }
         texture_cache.DownloadImageIntoBuffer(image, buffer->Handle(), offset, copy_span);
     }
-    if (VideoCommon::IR::GetMode() == VideoCommon::IR::Mode::Verify) [[unlikely]] {
-        texture_cache.TraceImageTransfer(scheduler.CurrentTick(), *image, buffer_operand.address,
-                                         buffer_size, IS_IMAGE_UPLOAD);
+    if (buffer_cache.DependenciesEnabled()) [[unlikely]] {
+        texture_cache.RecordImageTransferAccesses(scheduler.CurrentTick(), image_id, *image,
+                                                  copy.image_subresource, buffer_operand.address,
+                                                  buffer_size, IS_IMAGE_UPLOAD);
     }
     return true;
 }
@@ -1854,15 +1989,7 @@ bool AccelerateDMA::ImageToImage(Tegra::MemoryManager& gpu_memory,
         buffer_cache.IsRegionRegistered(*cpu_dst, size)) {
         return false;
     }
-    const bool copied = texture_cache.DmaImageToImage(copy_info, src, dst);
-    if (copied && VideoCommon::IR::GetMode() == VideoCommon::IR::Mode::Verify) [[unlikely]] {
-        using Trace = VideoCommon::IR::AccessTrace;
-        Trace& trace = VideoCommon::IR::VerificationTrace();
-        const Trace::Command command = trace.Begin(gpu_memory.MappingGeneration(), scheduler.CurrentTick());
-        trace.Record(command, {*cpu_src, size, Trace::Intent::Read, Trace::Stage::Transfer});
-        trace.Record(command, {*cpu_dst, size, Trace::Intent::Write, Trace::Stage::Transfer});
-    }
-    return copied;
+    return texture_cache.DmaImageToImage(copy_info, src, dst);
 }
 
 void RasterizerVulkan::InitializeChannel(Tegra::Control::ChannelState& channel) {

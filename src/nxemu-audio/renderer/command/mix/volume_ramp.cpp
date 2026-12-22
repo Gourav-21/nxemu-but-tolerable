@@ -9,16 +9,6 @@
 #include "yuzu_common/logging/log.h"
 
 namespace AudioCore::Renderer {
-/**
- * Apply volume with ramping to the input mix buffer, saving to the output buffer.
- *
- * @tparam Q           - Number of bits for fixed point operations.
- * @param output       - Output mix buffers.
- * @param input        - Input mix buffers.
- * @param volume       - Volume applied to the input.
- * @param ramp         - Ramp applied to volume every sample.
- * @param sample_count - Number of samples to process.
- */
 template <size_t Q>
 static void ApplyLinearEnvelopeGain(std::span<s32> output, std::span<const s32> input,
                                     const f32 volume, const f32 ramp_, const u32 sample_count) {
@@ -43,7 +33,7 @@ static void ApplyLinearEnvelopeGain(std::span<s32> output, std::span<const s32> 
 
 void VolumeRampCommand::Dump(const AudioRenderer::CommandListProcessor& processor,
                              std::string& string) {
-    const auto ramp{(volume - prev_volume) / static_cast<f32>(processor.sample_count)};
+    const f32 ramp{(volume - prev_volume) / static_cast<f32>(processor.sample_count)};
     string += fmt::format("VolumeRampCommand");
     string += fmt::format("\n\tinput {:02X}", input_index);
     string += fmt::format("\n\toutput {:02X}", output_index);
@@ -54,14 +44,12 @@ void VolumeRampCommand::Dump(const AudioRenderer::CommandListProcessor& processo
 }
 
 void VolumeRampCommand::Process(const AudioRenderer::CommandListProcessor& processor) {
-    auto output{processor.mix_buffers.subspan(output_index * processor.sample_count,
-                                              processor.sample_count)};
-    auto input{processor.mix_buffers.subspan(input_index * processor.sample_count,
-                                             processor.sample_count)};
-    const auto ramp{(volume - prev_volume) / static_cast<f32>(processor.sample_count)};
+    std::span<s32> output{processor.mix_buffers.subspan(output_index * processor.sample_count,
+                                                        processor.sample_count)};
+    std::span<s32> input{processor.mix_buffers.subspan(input_index * processor.sample_count,
+                                                       processor.sample_count)};
+    const f32 ramp{(volume - prev_volume) / static_cast<f32>(processor.sample_count)};
 
-    // If input and output buffers are the same, and the volume is 1.0f, and there's no ramping,
-    // this won't do anything, so just skip.
     if (input_index == output_index && prev_volume == 1.0f && ramp == 0.0f) {
         return;
     }

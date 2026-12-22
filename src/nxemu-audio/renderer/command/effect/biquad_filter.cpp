@@ -16,22 +16,16 @@
 
 namespace AudioCore::Renderer {
 namespace {
+bool IsFinite(f32 value) {
+    return std::isfinite(value);
+}
+
 void ResetNonFiniteState(std::array<f64, 4>& state) {
     if (!std::all_of(state.begin(), state.end(), [](f64 value) { return std::isfinite(value); })) {
         state = {};
     }
 }
 } // namespace
-/**
- * Biquad filter float implementation.
- *
- * @param output       - Output container for filtered samples.
- * @param input        - Input container for samples to be filtered.
- * @param b            - Feedforward coefficients.
- * @param a            - Feedback coefficients.
- * @param state        - State to track previous samples between calls.
- * @param sample_count - Number of samples to process.
- */
 void ApplyBiquadFilterFloat(std::span<s32> output, std::span<const s32> input,
                             std::array<s16, 3>& b_, std::array<s16, 2>& a_,
                             VoiceState::BiquadFilterState& state, const u32 sample_count) {
@@ -48,7 +42,7 @@ void ApplyBiquadFilterFloat(std::span<s32> output, std::span<const s32> input,
 
     for (u32 i = 0; i < sample_count; i++) {
         f64 in_sample{static_cast<f64>(input[i])};
-        auto sample{in_sample * b[0] + s[0] * b[1] + s[1] * b[2] + s[2] * a[0] + s[3] * a[1]};
+        f64 sample{in_sample * b[0] + s[0] * b[1] + s[1] * b[2] + s[2] * a[0] + s[3] * a[1]};
         if (!std::isfinite(sample)) {
             sample = 0.0;
             s = {};
@@ -68,14 +62,10 @@ void ApplyBiquadFilterFloat(std::span<s32> output, std::span<const s32> input,
     state.s3 = std::bit_cast<s64>(s[3]);
 }
 
-/**
- * Biquad filter float implementation with native float coefficients.
- */
 void ApplyBiquadFilterFloat2(std::span<s32> output, std::span<const s32> input,
                              std::array<f32, 3>& b, std::array<f32, 2>& a,
                              VoiceState::BiquadFilterState& state, const u32 sample_count) {
-    const auto finite = [](f32 value) { return std::isfinite(value); };
-    if (!std::all_of(b.begin(), b.end(), finite) || !std::all_of(a.begin(), a.end(), finite)) {
+    if (!std::all_of(b.begin(), b.end(), IsFinite) || !std::all_of(a.begin(), a.end(), IsFinite)) {
         // Bypass malformed coefficients and discard contaminated history.
         std::copy_n(input.begin(), sample_count, output.begin());
         state = {};
@@ -93,8 +83,8 @@ void ApplyBiquadFilterFloat2(std::span<s32> output, std::span<const s32> input,
 
     for (u32 i = 0; i < sample_count; i++) {
         f64 in_sample{static_cast<f64>(input[i])};
-        auto sample{in_sample * b_double[0] + s[0] * b_double[1] + s[1] * b_double[2] +
-                    s[2] * a_double[0] + s[3] * a_double[1]};
+        f64 sample{in_sample * b_double[0] + s[0] * b_double[1] + s[1] * b_double[2] +
+                   s[2] * a_double[0] + s[3] * a_double[1]};
         if (!std::isfinite(sample)) {
             sample = 0.0;
             s = {};
@@ -114,16 +104,6 @@ void ApplyBiquadFilterFloat2(std::span<s32> output, std::span<const s32> input,
     state.s3 = std::bit_cast<s64>(s[3]);
 }
 
-/**
- * Biquad filter s32 implementation.
- *
- * @param output       - Output container for filtered samples.
- * @param input        - Input container for samples to be filtered.
- * @param b            - Feedforward coefficients.
- * @param a            - Feedback coefficients.
- * @param state        - State to track previous samples between calls.
- * @param sample_count - Number of samples to process.
- */
 static void ApplyBiquadFilterInt(std::span<s32> output, std::span<const s32> input,
                                  std::array<s16, 3>& b, std::array<s16, 2>& a,
                                  VoiceState::BiquadFilterState& state, const u32 sample_count) {
@@ -167,13 +147,12 @@ void BiquadFilterCommand::Process(const AudioRenderer::CommandListProcessor& pro
         *state_ = {};
     }
 
-    auto input_buffer{
+    std::span<s32> input_buffer{
         processor.mix_buffers.subspan(input * processor.sample_count, processor.sample_count)};
-    auto output_buffer{
+    std::span<s32> output_buffer{
         processor.mix_buffers.subspan(output * processor.sample_count, processor.sample_count)};
 
     if (use_float_processing) {
-        // REV15+: Use native float coefficients if available
         if (use_float_coefficients) {
             ApplyBiquadFilterFloat2(output_buffer, input_buffer, biquad_float.numerator,
                                     biquad_float.denominator, *state_, processor.sample_count);

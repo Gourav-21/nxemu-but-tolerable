@@ -9,12 +9,6 @@
 #include "yuzu_common/logging/log.h"
 
 namespace AudioCore::Renderer {
-/**
- * Reset an AuxBuffer.
- *
- * @param memory   - Core memory for writing.
- * @param aux_info - Memory address pointing to the AuxInfo to reset.
- */
 static void ResetAuxBufferDsp(IMemory& memory, const CpuAddr aux_info) {
     if (aux_info == 0) {
         LOG_ERROR(Service_Audio, "Aux info is 0!");
@@ -31,21 +25,7 @@ static void ResetAuxBufferDsp(IMemory& memory, const CpuAddr aux_info) {
     memory.WriteBlockUnsafe(aux_info, &info, sizeof(AuxInfoDsp));
 }
 
-/**
- * Write the given input mix buffer to the memory at send_buffer, and update send_info_ if
- * update_count is set, to notify the game that an update happened.
- *
- * @param memory       - Core memory for writing.
- * @param send_info_   - Meta information for where to write the mix buffer.
- * @param sample_count - Unused.
- * @param send_buffer  - Memory address to write the mix buffer to.
- * @param count_max    - Maximum number of samples in the receiving buffer.
- * @param input        - Input mix buffer to write.
- * @param write_count_ - Number of samples to write.
- * @param write_offset - Current offset to begin writing the receiving buffer at.
- * @param update_count - If non-zero, send_info_ will be updated.
- * @return Number of samples written.
- */
+// A non-zero update_count also updates send_info_, telling the game new samples arrived.
 static u32 WriteAuxBufferDsp(IMemory& memory, CpuAddr send_info_,
                              [[maybe_unused]] u32 sample_count, CpuAddr send_buffer, u32 count_max,
                              std::span<const s32> input, u32 write_count_, u32 write_offset,
@@ -89,7 +69,7 @@ static u32 WriteAuxBufferDsp(IMemory& memory, CpuAddr send_info_,
     while (write_count > 0) {
         u32 to_write{std::min(count_max - target_write_offset, write_count)};
         if (to_write > 0) {
-            const auto write_addr = send_buffer + target_write_offset * sizeof(s32);
+            const u64 write_addr = send_buffer + target_write_offset * sizeof(s32);
             memory.WriteBlockUnsafe(write_addr, &input[read_pos], to_write * sizeof(s32));
         }
         target_write_offset = (target_write_offset + to_write) % count_max;
@@ -105,20 +85,7 @@ static u32 WriteAuxBufferDsp(IMemory& memory, CpuAddr send_info_,
     return write_count_;
 }
 
-/**
- * Read the given memory at return_buffer into the output mix buffer, and update return_info_ if
- * update_count is set, to notify the game that an update happened.
- *
- * @param memory        - Core memory for reading.
- * @param return_info_  - Meta information for where to read the mix buffer.
- * @param return_buffer - Memory address to read the samples from.
- * @param count_max     - Maximum number of samples in the receiving buffer.
- * @param output        - Output mix buffer which will receive the samples.
- * @param count_        - Number of samples to read.
- * @param read_offset   - Current offset to begin reading the return_buffer at.
- * @param update_count  - If non-zero, send_info_ will be updated.
- * @return Number of samples read.
- */
+// A non-zero update_count also updates return_info_, telling the game samples were read.
 static u32 ReadAuxBufferDsp(IMemory& memory, CpuAddr return_info_,
                             CpuAddr return_buffer, u32 count_max, std::span<s32> output,
                             u32 read_count_, u32 read_offset, u32 update_count) {
@@ -160,7 +127,7 @@ static u32 ReadAuxBufferDsp(IMemory& memory, CpuAddr return_info_,
     while (read_count > 0) {
         u32 to_read{std::min(count_max - target_read_offset, read_count)};
         if (to_read > 0) {
-            const auto read_addr = return_buffer + target_read_offset * sizeof(s32);
+            const u64 read_addr = return_buffer + target_read_offset * sizeof(s32);
             memory.ReadBlockUnsafe(read_addr, &output[write_pos], to_read * sizeof(s32));
         }
         target_read_offset = (target_read_offset + to_read) % count_max;
@@ -183,9 +150,9 @@ void AuxCommand::Dump([[maybe_unused]] const AudioRenderer::CommandListProcessor
 }
 
 void AuxCommand::Process(const AudioRenderer::CommandListProcessor& processor) {
-    auto input_buffer{
+    std::span<s32> input_buffer{
         processor.mix_buffers.subspan(input * processor.sample_count, processor.sample_count)};
-    auto output_buffer{
+    std::span<s32> output_buffer{
         processor.mix_buffers.subspan(output * processor.sample_count, processor.sample_count)};
 
     if (effect_enabled) {
@@ -193,9 +160,9 @@ void AuxCommand::Process(const AudioRenderer::CommandListProcessor& processor) {
                           count_max, input_buffer, processor.sample_count, write_offset,
                           update_count);
 
-        auto read{ReadAuxBufferDsp(*processor.memory, return_buffer_info, return_buffer, count_max,
-                                   output_buffer, processor.sample_count, write_offset,
-                                   update_count)};
+        u32 read{ReadAuxBufferDsp(*processor.memory, return_buffer_info, return_buffer, count_max,
+                                  output_buffer, processor.sample_count, write_offset,
+                                  update_count)};
 
         if (read != processor.sample_count) {
             std::memset(&output_buffer[read], 0, (processor.sample_count - read) * sizeof(s32));

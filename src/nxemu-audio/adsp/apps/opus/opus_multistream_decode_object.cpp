@@ -27,8 +27,10 @@ u32 OpusMultiStreamDecodeObject::GetWorkBufferSize(u32 total_stream_count,
 }
 
 OpusMultiStreamDecodeObject& OpusMultiStreamDecodeObject::Initialize(u64 buffer, u64 buffer2) {
-    auto* new_decoder = reinterpret_cast<OpusMultiStreamDecodeObject*>(buffer);
-    auto* comparison = reinterpret_cast<OpusMultiStreamDecodeObject*>(buffer2);
+    OpusMultiStreamDecodeObject* new_decoder =
+        reinterpret_cast<OpusMultiStreamDecodeObject*>(buffer);
+    OpusMultiStreamDecodeObject* comparison =
+        reinterpret_cast<OpusMultiStreamDecodeObject*>(buffer2);
 
     if (new_decoder->magic == DecodeMultiStreamObjectMagic) {
         if (!new_decoder->initialized ||
@@ -53,7 +55,7 @@ s32 OpusMultiStreamDecodeObject::InitializeDecoder(u32 sample_rate, u32 total_st
         return OPUS_OK;
     }
 
-    // See OpusDecodeObject::InitializeDecoder for an explanation of this
+    // The decoder lives in the work buffer right after this object; GetWorkBufferSize makes room.
     decoder = (LibOpusMSDecoder*)(this + 1);
     s32 ret = opus_multistream_decoder_init(decoder, sample_rate, channel_count, total_stream_count,
                                             stereo_stream_count, mappings);
@@ -96,7 +98,7 @@ s32 OpusMultiStreamDecodeObject::Decode(u32& out_sample_count, u64 output_data,
         return OPUS_INVALID_STATE;
     }
 
-    auto ret_code_or_samples = opus_multistream_decode(
+    s32 ret_code_or_samples = opus_multistream_decode(
         decoder, reinterpret_cast<const u8*>(input_data), static_cast<opus_int32>(input_data_size),
         reinterpret_cast<opus_int16*>(output_data), static_cast<opus_int32>(output_data_size), 0);
 

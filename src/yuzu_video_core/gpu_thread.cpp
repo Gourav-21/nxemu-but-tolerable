@@ -12,18 +12,27 @@
 #include "common/asserts.h"
 #include "common/scope_exit.h"
 #include "yuzu_common/common_types.h"
+#include "yuzu_common/logging/log.h"
 #include "common/thread.h"
 #include "yuzu_video_core/control/scheduler.h"
 #include "yuzu_video_core/dma_pusher.h"
 #include "yuzu_video_core/gpu.h"
 #include "yuzu_video_core/gpu_thread.h"
 #include "yuzu_video_core/renderer_base.h"
+#include "yuzu_video_core/textures/unswizzle_workers.h"
 #include "video_settings.h"
 
 namespace VideoCommon::GPUThread {
 
 namespace {
 constexpr size_t MaxWriteRanges = 1024;
+
+void RaiseGpuThreadPriority() {
+    if (!Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical)) {
+        LOG_WARNING(HW_GPU, "The system refused a higher priority for the GPU thread: other "
+                            "programs using the CPU can cause stutter");
+    }
+}
 
 #if defined(__ANDROID__) && defined(NXEMU_ENABLE_ANDROID_GPU_THREAD_ADPF)
 class GpuAdpfTracker final {
@@ -364,9 +373,10 @@ static void ServiceWaits(SynchState& state, VideoCore::RasterizerInterface* rast
 static void RunDrawThread(std::stop_token stop_token, Tegra::GPU& gpu,
                           VideoCore::RendererBase& renderer, SynchState& state) {
     Common::SetCurrentThreadName("GPU");
-    Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
+    RaiseGpuThreadPriority();
     gpu.RegisterHostThread();
     VideoCore::gpu_thread_role = VideoCore::GpuThreadRole::Draw;
+    Tegra::Texture::UnswizzleWorkers unswizzle_workers;
 
     VideoCore::RasterizerInterface* const rasterizer = renderer.ReadRasterizer();
 #if defined(__ANDROID__) && defined(NXEMU_ENABLE_ANDROID_GPU_THREAD_ADPF)
@@ -464,9 +474,10 @@ static void RunDecodeThread(std::stop_token stop_token, Tegra::GPU& gpu,
 static void RunThread(std::stop_token stop_token, Tegra::GPU & gpu, VideoCore::RendererBase & renderer, Tegra::Control::Scheduler & scheduler, SynchState & state)
 {
     Common::SetCurrentThreadName("GPU");
-    Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
+    RaiseGpuThreadPriority();
     gpu.RegisterHostThread();
     VideoCore::gpu_thread_role = VideoCore::GpuThreadRole::Draw;
+    Tegra::Texture::UnswizzleWorkers unswizzle_workers;
 
     VideoCore::RasterizerInterface* const rasterizer = renderer.ReadRasterizer();
 #if defined(__ANDROID__) && defined(NXEMU_ENABLE_ANDROID_GPU_THREAD_ADPF)
@@ -575,11 +586,15 @@ void ThreadManager::StartThread(VideoCore::RendererBase & renderer, Tegra::Contr
     if (is_async && Settings::IsGpuThreadSplit())
     {
         state->back.threaded = true;
-        thread = std::jthread(RunDrawThread, std::ref(gpu), std::ref(renderer), std::ref(*state));
+        thread = Common::StackThread(Common::CompilerStackSize, [&gpu = gpu, &renderer, &state = *state](std::stop_token token) {
+            RunDrawThread(token, gpu, renderer, state);
+        });
         decode_thread = std::jthread(RunDecodeThread, std::ref(gpu), rasterizer, std::ref(scheduler), std::ref(*state));
         return;
     }
-    thread = std::jthread(RunThread, std::ref(gpu), std::ref(renderer), std::ref(scheduler), std::ref(*state));
+    thread = Common::StackThread(Common::CompilerStackSize, [&gpu = gpu, &renderer, &scheduler, &state = *state](std::stop_token token) {
+        RunThread(token, gpu, renderer, scheduler, state);
+    });
 }
 
 Tegra::ExecutionLock ThreadManager::LockExecution()

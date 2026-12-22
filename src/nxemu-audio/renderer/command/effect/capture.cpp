@@ -8,12 +8,6 @@
 #include "yuzu_common/logging/log.h"
 
 namespace AudioCore::Renderer {
-/**
- * Reset an AuxBuffer.
- *
- * @param memory   - Core memory for writing.
- * @param aux_info - Memory address pointing to the AuxInfo to reset.
- */
 static void ResetAuxBufferDsp(IMemory& memory, const CpuAddr aux_info) {
     if (aux_info == 0) {
         LOG_ERROR(Service_Audio, "Aux info is 0!");
@@ -25,20 +19,7 @@ static void ResetAuxBufferDsp(IMemory& memory, const CpuAddr aux_info) {
     memory.Write32(VAddr(aux_info + offsetof(AuxInfoDsp, total_sample_count)), 0);
 }
 
-/**
- * Write the given input mix buffer to the memory at send_buffer, and update send_info_ if
- * update_count is set, to notify the game that an update happened.
- *
- * @param memory       - Core memory for writing.
- * @param send_info_   - Header information for where to write the mix buffer.
- * @param send_buffer  - Memory address to write the mix buffer to.
- * @param count_max    - Maximum number of samples in the receiving buffer.
- * @param input        - Input mix buffer to write.
- * @param write_count_ - Number of samples to write.
- * @param write_offset - Current offset to begin writing the receiving buffer at.
- * @param update_count - If non-zero, send_info_ will be updated.
- * @return Number of samples written.
- */
+// A non-zero update_count also updates send_info_, telling the game new samples arrived.
 static u32 WriteAuxBufferDsp(IMemory& memory, const CpuAddr send_info_,
                              const CpuAddr send_buffer, u32 count_max, std::span<const s32> input,
                              const u32 write_count_, const u32 write_offset,
@@ -93,10 +74,10 @@ static u32 WriteAuxBufferDsp(IMemory& memory, const CpuAddr send_info_,
     }
 
     if (update_count) {
-        const auto count_diff{send_info.dsp_info.total_sample_count -
-                              send_info.cpu_info.total_sample_count};
+        const u32 count_diff{send_info.dsp_info.total_sample_count -
+                             send_info.cpu_info.total_sample_count};
         if (count_diff >= count_max) {
-            auto dsp_lost_count{send_info.dsp_info.lost_sample_count + update_count};
+            u32 dsp_lost_count{send_info.dsp_info.lost_sample_count + update_count};
             if (dsp_lost_count - send_info.cpu_info.lost_sample_count <
                 send_info.dsp_info.lost_sample_count - send_info.cpu_info.lost_sample_count) {
                 dsp_lost_count = send_info.cpu_info.lost_sample_count - 1;
@@ -107,7 +88,7 @@ static u32 WriteAuxBufferDsp(IMemory& memory, const CpuAddr send_info_,
         send_info.dsp_info.write_offset =
             (send_info.dsp_info.write_offset + update_count + count_max) % count_max;
 
-        auto new_sample_count{send_info.dsp_info.total_sample_count + update_count};
+        u32 new_sample_count{send_info.dsp_info.total_sample_count + update_count};
         if (new_sample_count - send_info.cpu_info.total_sample_count < count_diff) {
             new_sample_count = send_info.cpu_info.total_sample_count - 1;
         }
@@ -127,7 +108,7 @@ void CaptureCommand::Dump([[maybe_unused]] const AudioRenderer::CommandListProce
 
 void CaptureCommand::Process(const AudioRenderer::CommandListProcessor& processor) {
     if (effect_enabled) {
-        auto input_buffer{
+        std::span<s32> input_buffer{
             processor.mix_buffers.subspan(input * processor.sample_count, processor.sample_count)};
         WriteAuxBufferDsp(*processor.memory, send_buffer_info, send_buffer, count_max, input_buffer,
                           processor.sample_count, write_offset, update_count);

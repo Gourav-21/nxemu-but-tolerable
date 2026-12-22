@@ -17,13 +17,24 @@ nxemu_unit_test(test_gpu_accuracy LINUX)
 
 add_executable(test_coherence_lifetime coherence/coherence_lifetime_test.cpp
     "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/lifetime/resource_lifetime.cpp"
-    "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/coherence/manager.cpp")
+    "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/coherence/manager.cpp"
+    "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/coherence/physical_dependencies.cpp")
 target_include_directories(test_coherence_lifetime PRIVATE "${CMAKE_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/external/fmt/include" "${CMAKE_SOURCE_DIR}/external/boost")
 target_link_libraries(test_coherence_lifetime PRIVATE nxemu_test_support yuzu_common fmt::fmt Threads::Threads)
 nxemu_unit_test(test_coherence_lifetime LINUX)
 
+add_executable(test_physical_dependencies coherence/physical_dependencies_test.cpp
+    "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/lifetime/resource_lifetime.cpp"
+    "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/coherence/manager.cpp"
+    "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/coherence/physical_dependencies.cpp")
+target_include_directories(test_physical_dependencies PRIVATE "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/external/fmt/include" "${CMAKE_SOURCE_DIR}/external/boost")
+target_link_libraries(test_physical_dependencies PRIVATE nxemu_test_support yuzu_common fmt::fmt Threads::Threads)
+nxemu_unit_test(test_physical_dependencies LINUX)
+
 add_executable(test_gpu_ir gpu_ir/gpu_ir.cpp
+    "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/coherence/physical_dependencies.cpp"
     "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/ir/maxwell_frontend.cpp"
     "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/ir/maxwell_lowering.cpp"
     "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/ir/state_changes.cpp"
@@ -86,6 +97,19 @@ foreach(_test test_audio_manager_lifetime test_circular_sink_cleanup)
     nxemu_unit_test(${_test})
 endforeach()
 
+# Guest audio renderer parameters: bounds, resample ratio and filter, guest layouts.
+add_executable(test_audio_renderer_bounds audio_renderer_bounds/bounds.cpp)
+target_include_directories(test_audio_renderer_bounds PRIVATE "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/src/nxemu-os" "${CMAKE_SOURCE_DIR}/external/boost"
+    "${CMAKE_SOURCE_DIR}/external/fmt/include")
+target_link_libraries(test_audio_renderer_bounds PRIVATE nxemu_test_support)
+if(NOT MSVC)
+    target_compile_options(test_audio_renderer_bounds PRIVATE
+        -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(test_audio_renderer_bounds PRIVATE -fsanitize=address,undefined)
+endif()
+nxemu_unit_test(test_audio_renderer_bounds LINUX)
+
 add_executable(test_lot1_lifecycle eden_lot1/lifecycle.cpp)
 target_include_directories(test_lot1_lifecycle PRIVATE "${CMAKE_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/src/nxemu-os" "${CMAKE_SOURCE_DIR}/external/fmt/include")
@@ -118,6 +142,20 @@ if(ARCHITECTURE_x86_64)
     target_include_directories(test_dynarmic_ties_away PRIVATE "${CMAKE_SOURCE_DIR}/src/nxemu-cpu")
     target_link_libraries(test_dynarmic_ties_away PRIVATE common yuzu_common yuzu_module_setup fmt merry::mcl ${_cpu_x64_libs})
     nxemu_unit_test(test_dynarmic_ties_away LINUX)
+
+    # FP compares raise exceptions only where A64 does (skipped FCCMP, FCMPE on a quiet NaN).
+    add_executable(test_dynarmic_fp_exceptions dynarmic_fp_exceptions/jit.cpp
+        $<TARGET_OBJECTS:nxemu-cpu>)
+    target_include_directories(test_dynarmic_fp_exceptions PRIVATE "${CMAKE_SOURCE_DIR}/src/nxemu-cpu")
+    target_link_libraries(test_dynarmic_fp_exceptions PRIVATE common yuzu_common yuzu_module_setup fmt merry::mcl ${_cpu_x64_libs})
+    nxemu_unit_test(test_dynarmic_fp_exceptions LINUX)
+
+    # The constant pool empties with the cache instead of filling up over a session.
+    add_executable(test_dynarmic_constant_pool dynarmic_constant_pool/jit.cpp
+        $<TARGET_OBJECTS:nxemu-cpu>)
+    target_include_directories(test_dynarmic_constant_pool PRIVATE "${CMAKE_SOURCE_DIR}/src/nxemu-cpu")
+    target_link_libraries(test_dynarmic_constant_pool PRIVATE common yuzu_common yuzu_module_setup fmt merry::mcl ${_cpu_x64_libs})
+    nxemu_unit_test(test_dynarmic_constant_pool LINUX)
 
     foreach(_aot_test aot_cache aot_runtime aot_e2e)
         add_executable(test_${_aot_test} "${CMAKE_SOURCE_DIR}/src/nxemu-cpu/aot/${_aot_test}_test.cpp"
@@ -160,6 +198,15 @@ target_link_libraries(test_fast_copy PRIVATE nxemu_test_support
     fmt bc_decoder stb_dxt)
 nxemu_unit_test(test_fast_copy)
 
+# CPU ASTC decoder against texels computed with the ASTC specification formulas.
+add_executable(test_astc_spec astc_spec/cpu.cpp)
+target_include_directories(test_astc_spec PRIVATE "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/external/fmt/include" "${CMAKE_SOURCE_DIR}/external/boost")
+add_dependencies(test_astc_spec video_core yuzu_common common)
+target_link_libraries(test_astc_spec PRIVATE nxemu_test_support
+    $<TARGET_FILE:video_core> $<TARGET_FILE:yuzu_common> $<TARGET_FILE:common> fmt)
+nxemu_unit_test(test_astc_spec)
+
 option(NXEMU_BUILD_COPY_GPU_TESTS "Build the manual headless Vulkan copy integration test" OFF)
 if(NXEMU_BUILD_COPY_GPU_TESTS)
     add_executable(test_strided_copy_gpu strided_handles/gpu_copy.cpp
@@ -179,11 +226,23 @@ if(NXEMU_BUILD_COPY_GPU_TESTS)
     add_dependencies(test_fast_copy_gpu video_core yuzu_common common shader_recompiler sirit)
     target_link_libraries(test_fast_copy_gpu PRIVATE nxemu_test_support video_core
         Vulkan::Headers Vulkan::UtilityHeaders GPUOpen::VulkanMemoryAllocator ${CMAKE_DL_LIBS})
+    # ASTC compute decoder: spec blocks, GPU/CPU fuzz and "bench" (decode time)
+    find_package(Vulkan)
+    if(Vulkan_FOUND)
+        add_executable(test_astc_spec_gpu astc_spec/gpu.cpp)
+        target_include_directories(test_astc_spec_gpu PRIVATE "${CMAKE_SOURCE_DIR}/src"
+            "${CMAKE_BINARY_DIR}/src/yuzu_video_core/host_shaders/include"
+            "${CMAKE_SOURCE_DIR}/external/fmt/include" "${CMAKE_SOURCE_DIR}/external/boost")
+        add_dependencies(test_astc_spec_gpu video_core yuzu_common common host_shaders)
+        target_link_libraries(test_astc_spec_gpu PRIVATE nxemu_test_support Vulkan::Vulkan
+            $<TARGET_FILE:video_core> $<TARGET_FILE:yuzu_common> $<TARGET_FILE:common> fmt)
+    endif()
 endif()
 
 if(NOT MSVC)
     # Instrument the production paths themselves, not just the test executable.
     add_executable(test_fast_copy_sanitized fast_copy/fast_copy.cpp
+        "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/coherence/physical_dependencies.cpp"
         "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/engines/engine_upload.cpp"
         "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/engines/fermi_2d.cpp"
         "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/engines/maxwell_dma.cpp"
@@ -243,6 +302,14 @@ if(NOT MSVC)
     target_link_options(test_session_lifecycle PRIVATE -fsanitize=address,undefined)
 endif()
 nxemu_unit_test(test_session_lifecycle)
+
+add_executable(test_parallel_unswizzle parallel_unswizzle/unswizzle.cpp
+    "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/textures/decoders.cpp")
+target_include_directories(test_parallel_unswizzle PRIVATE "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/src/nxemu-video" "${CMAKE_SOURCE_DIR}/external/boost"
+    "${CMAKE_SOURCE_DIR}/external/fmt/include")
+target_link_libraries(test_parallel_unswizzle PRIVATE nxemu_test_support common fmt::fmt Threads::Threads)
+nxemu_unit_test(test_parallel_unswizzle)
 
 add_executable(test_query_fences query_fences/fences.cpp
     "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/lifetime/resource_lifetime.cpp")
@@ -311,6 +378,19 @@ else()
     target_link_libraries(test_loader_metadata PRIVATE nxemu_test_support yuzu_common common fmt::fmt ZLIB::ZLIB)
 endif()
 nxemu_unit_test(test_loader_metadata)
+
+# Reads past the end of in-memory files and of compressed NCA sections count only what they wrote.
+add_executable(test_fs_bounds fs_bounds/bounds.cpp
+    "${CMAKE_SOURCE_DIR}/src/nxemu-loader/core/file_sys/vfs/vfs.cpp"
+    "${CMAKE_SOURCE_DIR}/src/nxemu-loader/core/file_sys/vfs/vfs_vector.cpp"
+    "${CMAKE_SOURCE_DIR}/src/nxemu-loader/core/file_sys/vfs/vfs_offset.cpp"
+    "${CMAKE_SOURCE_DIR}/src/nxemu-loader/core/file_sys/fssystem/fssystem_bucket_tree.cpp"
+    "${CMAKE_SOURCE_DIR}/src/nxemu-loader/core/file_sys/fssystem/fssystem_pooled_buffer.cpp")
+target_include_directories(test_fs_bounds PRIVATE "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/src/nxemu-loader" "${CMAKE_SOURCE_DIR}/external/boost"
+    "${CMAKE_SOURCE_DIR}/external/fmt/include")
+target_link_libraries(test_fs_bounds PRIVATE nxemu_test_support yuzu_common common fmt::fmt)
+nxemu_unit_test(test_fs_bounds)
 
 # Patch sets (.nxpatch): in-place and cave sites, relocation of PC-relative cave words, whole-set rejection.
 add_executable(test_patch_sets patch_sets/patch_sets.cpp
@@ -418,6 +498,15 @@ if(NOT MSVC)
 endif()
 nxemu_unit_test(test_nce_written_ranges LINUX)
 
+# Background readbacks: which ranges keep read protection.
+add_executable(test_rare_readbacks rare_readbacks/rare_readbacks.cpp
+    "${CMAKE_SOURCE_DIR}/src/yuzu_video_core/rare_readbacks.cpp")
+target_include_directories(test_rare_readbacks BEFORE PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/rare_readbacks/stubs" "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/external/boost")
+target_compile_features(test_rare_readbacks PRIVATE cxx_std_20)
+nxemu_unit_test(test_rare_readbacks LINUX)
+
 add_executable(test_gpu_modified_ranges gpu_modified_ranges/ranges.cpp)
 target_include_directories(test_gpu_modified_ranges PRIVATE "${CMAKE_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/external/boost")
@@ -492,7 +581,9 @@ nxemu_unit_test(test_fragment_color_rounding)
 add_executable(test_shader_funnel_shift shader_alu_edge_cases/shf.cpp)
 add_executable(test_shader_shift_right shader_alu_edge_cases/shr.cpp)
 add_executable(test_shader_half_fmz shader_alu_edge_cases/half_fmz.cpp)
-foreach(_test test_shader_funnel_shift test_shader_shift_right test_shader_half_fmz)
+add_executable(test_shader_numeric_backports shader_alu_edge_cases/numeric_backports.cpp)
+foreach(_test test_shader_funnel_shift test_shader_shift_right test_shader_half_fmz
+        test_shader_numeric_backports)
     target_include_directories(${_test} PRIVATE "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(${_test} PRIVATE nxemu_test_support shader_recompiler yuzu_common)
     nxemu_unit_test(${_test})
@@ -509,7 +600,19 @@ target_link_libraries(test_narrow_storage PRIVATE nxemu_test_support
     $<TARGET_FILE:shader_recompiler> $<TARGET_FILE:sirit> $<TARGET_FILE:fmt> $<TARGET_FILE:common>)
 nxemu_unit_test(test_narrow_storage)
 
+# Barrier scopes per stage, and indexed attribute stores next to direct ones.
+add_executable(test_spirv_barrier_outputs spirv_barrier_outputs/barrier_outputs.cpp)
+target_include_directories(test_spirv_barrier_outputs PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_link_libraries(test_spirv_barrier_outputs PRIVATE nxemu_test_support shader_recompiler yuzu_common)
+nxemu_unit_test(test_spirv_barrier_outputs)
+
 # Compute write tracking: merge placement and decorations of interned array types.
+# Shader analysis stops on its own: branch table walks, programs with no end, exponential inlining.
+add_executable(test_shader_analysis_bounds shader_analysis_bounds/bounds.cpp)
+target_include_directories(test_shader_analysis_bounds PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_link_libraries(test_shader_analysis_bounds PRIVATE nxemu_test_support shader_recompiler yuzu_common)
+nxemu_unit_test(test_shader_analysis_bounds)
+
 add_executable(test_spirv_write_tracking spirv_write_tracking/write_tracking.cpp)
 target_include_directories(test_spirv_write_tracking PRIVATE "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(test_spirv_write_tracking PRIVATE nxemu_test_support shader_recompiler yuzu_common)

@@ -685,6 +685,10 @@ public:
         return features.features.geometryShader;
     }
 
+    bool IsTessellationShaderSupported() const {
+        return features.features.tessellationShader;
+    }
+
     /// Returns true if the device supports VK_EXT_shader_viewport_index_layer.
     bool IsExtShaderViewportIndexLayerSupported() const {
         return extensions.shader_viewport_index_layer;
@@ -880,6 +884,11 @@ public:
         return must_emulate_bgr565;
     }
 
+    /// Returns true when a pipeline bind loses dynamic state that the new pipeline keeps dynamic.
+    bool HasBrokenDynamicStateOnBind() const {
+        return has_broken_dynamic_state_on_bind;
+    }
+
     bool HasNullDescriptor() const {
         return features.robustness2.nullDescriptor;
     }
@@ -1055,6 +1064,7 @@ private:
     bool has_broken_compute{};                 ///< Compute shaders can cause crashes
     bool has_broken_cube_compatibility{};      ///< Has broken cube compatibility bit
     bool has_broken_parallel_compiling{};      ///< Has broken parallel shader compiling.
+    bool has_broken_dynamic_state_on_bind{};   ///< Pipeline binds lose dynamic state
     bool has_renderdoc{};                      ///< Has RenderDoc attached
     bool has_nsight_graphics{};                ///< Has Nsight Graphics attached
     bool supports_d24_depth{};                 ///< Supports D24 depth buffers.

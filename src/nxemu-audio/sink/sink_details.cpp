@@ -7,9 +7,6 @@
 #include <vector>
 
 #include "nxemu-audio/sink/sink_details.h"
-#ifdef HAVE_OBOE
-#include "nxemu-audio/sink/oboe_sink.h"
-#endif
 #ifdef HAVE_CUBEB
 #include "nxemu-audio/sink/cubeb_sink.h"
 #endif
@@ -28,28 +25,14 @@ struct SinkDetails {
     using ListDevicesFn = std::vector<std::string> (*)(bool);
     using SuitableFn = bool (*)();
 
-    /// Name for this sink.
     AudioEngine id;
-    /// A method to call to construct an instance of this type of sink.
     FactoryFn factory;
-    /// A method to call to list available devices.
     ListDevicesFn list_devices;
-    /// Check whether this backend is suitable to be used.
     SuitableFn is_suitable;
 };
 
 // sink_details is ordered in terms of desirability, with the best choice at the top.
 constexpr SinkDetails sink_details[] = {
-#ifdef HAVE_OBOE
-    SinkDetails{
-        AudioEngine::Oboe,
-        [](std::string_view device_id) -> std::unique_ptr<Sink> {
-            return std::make_unique<OboeSink>();
-        },
-        [](bool capture) { return std::vector<std::string>{"Default"}; },
-        []() { return true; },
-    },
-#endif
 #ifdef HAVE_CUBEB
     SinkDetails{
         AudioEngine::Cubeb,
@@ -80,18 +63,17 @@ constexpr SinkDetails sink_details[] = {
     },
 };
 
-const SinkDetails& GetOutputSinkDetails(AudioEngine sink_id) {
-    const auto find_backend{[](AudioEngine id) {
-        return std::find_if(std::begin(sink_details), std::end(sink_details),
-                            [&id](const auto& sink_detail) { return sink_detail.id == id; });
-    }};
+const SinkDetails* FindBackend(AudioEngine id) {
+    return std::find_if(std::begin(sink_details), std::end(sink_details),
+                        [id](const SinkDetails& sink_detail) { return sink_detail.id == id; });
+}
 
-    auto iter = find_backend(sink_id);
+const SinkDetails& GetOutputSinkDetails(AudioEngine sink_id) {
+    const SinkDetails* iter = FindBackend(sink_id);
 
     if (sink_id == AudioEngine::Auto) {
-        // Auto-select a backend. Use the sink details ordering, preferring cubeb first, checking
-        // that the backend is available and suitable to use.
-        for (auto& details : sink_details) {
+        // Use the first backend in sink_details that is available and suitable.
+        for (const SinkDetails& details : sink_details) {
             if (details.is_suitable()) {
                 iter = &details;
                 break;
@@ -102,13 +84,13 @@ const SinkDetails& GetOutputSinkDetails(AudioEngine sink_id) {
         if (iter != std::end(sink_details) && !iter->is_suitable()) {
             LOG_ERROR(Service_Audio, "Selected backend {} is not suitable, falling back to null",
                       AudioEngineToString(iter->id));
-            iter = find_backend(AudioEngine::Null);
+            iter = FindBackend(AudioEngine::Null);
         }
     }
 
     if (iter == std::end(sink_details)) {
         LOG_ERROR(Audio, "Invalid sink_id {}", AudioEngineToString(sink_id));
-        iter = find_backend(AudioEngine::Null);
+        iter = FindBackend(AudioEngine::Null);
     }
 
     return *iter;
@@ -119,7 +101,7 @@ std::vector<AudioEngine> GetSinkIDs() {
     std::vector<AudioEngine> sink_ids(std::size(sink_details));
 
     std::transform(std::begin(sink_details), std::end(sink_details), std::begin(sink_ids),
-                   [](const auto& sink) { return sink.id; });
+                   [](const SinkDetails& sink) { return sink.id; });
 
     return sink_ids;
 }

@@ -17,7 +17,7 @@
 
 namespace AudioCore::Sink {
 namespace {
-/// Finds an audio device by name. An empty or unknown name gives the default device.
+// Finds an audio device by name. An empty or unknown name gives the default device.
 SDL_AudioDeviceID FindAudioDevice(const std::string& name, bool capture) {
     const SDL_AudioDeviceID default_device =
         capture ? SDL_AUDIO_DEVICE_DEFAULT_RECORDING : SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
@@ -51,21 +51,8 @@ bool InitAudio() {
 }
 } // Anonymous namespace
 
-/**
- * SDL sink stream, responsible for sinking samples to hardware.
- */
 class SDLSinkStream final : public SinkStream {
 public:
-    /**
-     * Create a new sink stream.
-     *
-     * @param device_channels_ - Number of channels to open the hardware stream with.
-     * @param system_channels_ - Number of channels the audio systems expect.
-     * @param output_device    - Name of the output device to use for this stream.
-     * @param input_device     - Name of the input device to use for this stream.
-     * @param type_            - Type of this stream.
-     * @param host_            - The operating system.
-     */
     SDLSinkStream(u32 device_channels_, u32 system_channels_, const std::string& output_device,
                   const std::string& input_device, StreamType type_, IAudioHost& host_)
         : SinkStream{host_, type_} {
@@ -77,29 +64,17 @@ public:
         OpenBackend();
     }
 
-    /**
-     * Destroy the sink stream.
-     */
     ~SDLSinkStream() override {
         LOG_DEBUG(Service_Audio, "Destructing SDL stream {}", name);
         Finalize();
     }
 
-    /**
-     * Finalize the sink stream.
-     */
     void Finalize() override {
         Stop();
         std::scoped_lock lock{backend_mutex};
         CloseBackend();
     }
 
-    /**
-     * Start the sink stream.
-     *
-     * @param resume - Set to true if this is resuming the stream a previously-active stream.
-     *                 Default false.
-     */
     void Start(bool resume = false) override {
         std::scoped_lock lock{backend_mutex};
         if (stream == nullptr || !paused) {
@@ -110,9 +85,6 @@ public:
         SDL_ResumeAudioStreamDevice(stream);
     }
 
-    /**
-     * Stop the sink stream.
-     */
     void Stop() override {
         std::scoped_lock lock{backend_mutex};
         if (stream == nullptr || paused) {
@@ -140,7 +112,7 @@ public:
         return stream != nullptr ? GetDeviceChannels() : 0;
     }
 
-    /// Closes the device, to read its own layout or to open it again in another one.
+    // Closes the device, to read its own layout or to open it again in another one.
     void CloseDevice() {
         if (type == StreamType::In) {
             return;
@@ -150,8 +122,8 @@ public:
     }
 
 private:
-    /// Opens the device, paused, with device_channels, or in stereo when the device refuses
-    /// them. Needs backend_mutex.
+    // Opens the device, paused, with device_channels, or in stereo when the device refuses
+    // them. Needs backend_mutex.
     void OpenBackend() {
         if (TryOpenBackend() || GetDeviceChannels() == 2) {
             return;
@@ -161,7 +133,7 @@ private:
         TryOpenBackend();
     }
 
-    /// Opens the device, paused, with device_channels. Needs backend_mutex.
+    // Opens the device, paused, with device_channels. Needs backend_mutex.
     bool TryOpenBackend() {
         // SDL converts this format to the device's, if they differ.
         SDL_AudioSpec spec{};
@@ -190,7 +162,7 @@ private:
         return true;
     }
 
-    /// Destroys the stream; its callback has returned once this does. Needs backend_mutex.
+    // Destroys the stream; its callback has returned once this does. Needs backend_mutex.
     void CloseBackend() {
         if (stream == nullptr) {
             return;
@@ -200,18 +172,9 @@ private:
         stream = nullptr;
     }
 
-    /**
-     * Main callback from SDL. Either expects samples from us (audio render/audio out), or will
-     * provide samples to be copied (audio in).
-     *
-     * @param userdata          - Custom data pointer passed along, points to a SDLSinkStream.
-     * @param stream            - Stream to put samples in, or to get them from.
-     * @param additional_amount - Bytes the device needs now, or that it recorded.
-     * @param total_amount      - Bytes the device needs, including those still queued.
-     */
     static void SDLCALL DataCallback(void* userdata, SDL_AudioStream* stream,
                                      int additional_amount, int total_amount) {
-        auto* impl = static_cast<SDLSinkStream*>(userdata);
+        SDLSinkStream* impl = static_cast<SDLSinkStream*>(userdata);
 
         if (!impl || additional_amount <= 0) {
             return;
@@ -245,13 +208,12 @@ private:
         }
     }
 
-    /// Name of the device this stream plays on or records from, empty for the default
+    // Name of the device this stream plays on or records from, empty for the default
     std::string device_name;
-    /// SDL stream bound to the opened input/output device
     SDL_AudioStream* stream{};
-    /// Samples passed between the stream and the audio system, used only by the callback
+    // Samples passed between the stream and the audio system, used only by the callback
     std::vector<s16> callback_buffer;
-    /// Guards stream against a reopen from the output monitor
+    // Guards stream against a reopen from the output monitor
     std::mutex backend_mutex;
 };
 
@@ -303,8 +265,9 @@ void SDLSink::CloseStream(SinkStream* stream) {
     SinkStreamPtr closed;
     {
         std::scoped_lock lock{streams_mutex};
-        const auto it = std::find_if(sink_streams.begin(), sink_streams.end(),
-                                     [stream](const SinkStreamPtr& s) { return s.get() == stream; });
+        const std::vector<SinkStreamPtr>::iterator it =
+            std::find_if(sink_streams.begin(), sink_streams.end(),
+                         [stream](const SinkStreamPtr& s) { return s.get() == stream; });
         if (it == sink_streams.end()) {
             return;
         }
@@ -328,14 +291,14 @@ f32 SDLSink::GetDeviceVolume() const {
 void SDLSink::SetDeviceVolume(f32 volume) {
     std::scoped_lock lock{streams_mutex};
     device_volume = volume;
-    for (auto& stream : sink_streams) {
+    for (SinkStreamPtr& stream : sink_streams) {
         stream->SetDeviceVolume(volume);
     }
 }
 
 void SDLSink::SetSystemVolume(f32 volume) {
     std::scoped_lock lock{streams_mutex};
-    for (auto& stream : sink_streams) {
+    for (SinkStreamPtr& stream : sink_streams) {
         stream->SetSystemVolume(volume);
     }
 }
@@ -366,7 +329,7 @@ bool SDLSink::OutputDeviceChanged() {
             // SDL moved the streams to the new default with their own layout, which is then
             // all it reports. Close them to read the device's.
             std::scoped_lock lock{streams_mutex};
-            for (auto& stream : sink_streams) {
+            for (SinkStreamPtr& stream : sink_streams) {
                 static_cast<SDLSinkStream*>(stream.get())->CloseDevice();
             }
             output_channels = ProbeOutputChannels();
@@ -388,21 +351,21 @@ std::string SDLSink::OutputDeviceName() const {
     return output_device;
 }
 
+void SDLSink::CloseStreamDevices() {
+    for (SinkStreamPtr& stream : sink_streams) {
+        static_cast<SDLSinkStream*>(stream.get())->CloseDevice();
+    }
+}
+
 u32 SDLSink::ReopenPlayback(u32 channels) {
     std::scoped_lock lock{streams_mutex};
-    // The streams share one physical device, which keeps the format it was opened with and
-    // converts the others to it (a 5.1 stream on a device left in stereo plays 10 dB lower).
-    // Close them all first, so that the device opens again in the new layout.
-    const auto close_all = [this] {
-        for (auto& stream : sink_streams) {
-            static_cast<SDLSinkStream*>(stream.get())->CloseDevice();
-        }
-    };
-    close_all();
+    // The streams share one device, which keeps the format it opened with and converts the others
+    // to it (5.1 on a device left in stereo plays 10 dB lower), so close them all first.
+    CloseStreamDevices();
     const u32 opened = ReopenStreams(sink_streams, channels);
     if (opened < channels) {
         // A refused layout: the streams were reopened one by one, so once more all together.
-        close_all();
+        CloseStreamDevices();
         ReopenStreams(sink_streams, opened);
     }
     return opened;
@@ -435,14 +398,12 @@ bool IsSDLSuitable() {
 #if !defined(HAVE_SDL)
     return false;
 #else
-    // Check SDL can init
     if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         LOG_ERROR(Audio_Sink, "SDL failed to init, it is not suitable. Error: {}",
                   SDL_GetError());
         return false;
     }
 
-    // We can set any latency frequency we want with SDL, so no need to check that.
 
     // Check we can open a device with standard parameters
     SDL_AudioSpec spec{};

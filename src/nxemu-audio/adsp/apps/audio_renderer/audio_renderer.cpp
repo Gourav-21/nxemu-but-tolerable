@@ -49,7 +49,7 @@ void AudioRenderer::Stop() {
     main_thread.request_stop();
     main_thread.join();
 
-    for (auto& stream : streams) {
+    for (Sink::SinkStream*& stream : streams) {
         if (stream) {
             stream->Stop();
             sink.CloseStream(stream);
@@ -65,7 +65,7 @@ void AudioRenderer::Signal() {
 }
 
 void AudioRenderer::Wait() {
-    auto msg = Receive(Direction::Host);
+    u32 msg = Receive(Direction::Host);
     if (msg != Message::RenderResponse) {
         LOG_ERROR(Service_Audio,
                   "Did not receive the expected render response from the AudioRenderer! Expected "
@@ -96,7 +96,7 @@ void AudioRenderer::SetCommandBuffer(s32 session_id, IMemory& memory, u8* workbu
 }
 
 void AudioRenderer::PostDSPClearCommandBuffer() noexcept {
-    for (auto& buffer : command_buffers) {
+    for (CommandBuffer& buffer : command_buffers) {
         buffer.workbuffer = nullptr;
         buffer.size = 0;
         buffer.reset_buffer = false;
@@ -130,9 +130,6 @@ void AudioRenderer::Main(std::stop_token stop_token) {
     Common::SetCurrentThreadName(name);
     Common::SetCurrentThreadPriority(Common::ThreadPriority::VeryHigh);
 
-    // TODO: Create buffer map/unmap thread + mailbox
-    // TODO: Create gMix devices, initialize them here
-
     if (mailbox.Receive(Direction::DSP) != Message::InitializeOK) {
         LOG_ERROR(Service_Audio,
                   "ADSP Audio Renderer -- Failed to receive initialize message from host!");
@@ -142,7 +139,7 @@ void AudioRenderer::Main(std::stop_token stop_token) {
     mailbox.Send(Direction::Host, Message::InitializeOK);
 
     while (!stop_token.stop_requested()) {
-        auto msg{mailbox.Receive(Direction::DSP)};
+        u32 msg{mailbox.Receive(Direction::DSP)};
         switch (msg) {
         case Message::Shutdown:
             mailbox.Send(Direction::Host, Message::Shutdown);
@@ -158,13 +155,12 @@ void AudioRenderer::Main(std::stop_token stop_token) {
             const u64 start_time{host.GlobalTimeUs()};
 
             for (u32 index = 0; index < MaxRendererSessions; index++) {
-                auto& command_buffer{command_buffers[index]};
-                auto& command_list_processor{command_list_processors[index]};
+                CommandBuffer& command_buffer{command_buffers[index]};
+                CommandListProcessor& command_list_processor{command_list_processors[index]};
 
-                // Check this buffer is valid, as it may not be used.
+                // Unused sessions have no work buffer.
                 if (command_buffer.workbuffer != nullptr) {
-                    // If there are no remaining commands (from the previous list),
-                    // this is a new command list, initialize it.
+                    // Commands left over continue the previous list; none left starts a new one.
                     if (command_buffer.remaining_command_count == 0) {
                         command_list_processor.Initialize(
                             host, *command_buffer.memory, command_buffer.workbuffer,

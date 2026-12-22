@@ -417,8 +417,15 @@ public:
     /// Marks the color render target at `index` as cleared in the command buffer being recorded
     void MarkColorTargetCleared(size_t index);
 
-    void TraceClear(u64 tick, const VideoCommon::IR::ClearCommand& clear);
-    void TraceImageTransfer(u64 tick, const Image& image, GPUVAddr buffer, u64 size, bool upload);
+    void RecordClearAccesses(u64 tick, const VideoCommon::IR::ClearCommand& clear);
+    void RecordImageTransferAccesses(u64 tick, ImageId image_id, const Image& image,
+                                     const SubresourceLayers& subresource, GPUVAddr buffer,
+                                     u64 size, bool upload);
+    void RecordGraphicsImageAccesses(std::span<const ImageViewInOut> views, u32 color_write_mask,
+                                     bool depth_read, bool depth_write, bool has_runtime_table);
+    void RecordComputeImageAccesses(std::span<const ImageViewInOut> views, bool has_runtime_table);
+    void RecordDrawTextureAccesses(u64 tick, const ImageView& src_view);
+    void RecordPresentAccess(u64 tick, const ImageView& view);
 
     /// Get the sampler from the graphics descriptor table in the specified index
     Sampler* GetGraphicsSampler(u32 index);
@@ -449,8 +456,16 @@ public:
         return id && True(slot_images[id].flags & ImageFlagBits::GpuModified);
     }
 
-    [[nodiscard]] bool HasAliasedImages(ImageId id) const noexcept {
-        return id && !slot_images[id].aliased_images.empty();
+    /// True when marking the image as written while it was not can lose guest data. Another image
+    /// then holds the same guest memory, and the last one marked wins: its alias copies or its
+    /// readback would overwrite newer data. Images flushed by force also download for nothing.
+    [[nodiscard]] bool NeedsExactWrites(ImageId id) const noexcept {
+        if (!id) {
+            return false;
+        }
+        const ImageBase& image = slot_images[id];
+        return !image.aliased_images.empty() || !image.overlapping_images.empty() ||
+               image.info.forced_flushed;
     }
 
     /// Refresh the state for graphics image view and sampler descriptors
@@ -617,9 +632,11 @@ public:
     /// Return true when the caller should wait for async downloads
     [[nodiscard]] bool ShouldWaitAsyncFlushes() const noexcept;
 
-    /// Return true when the uncommitted downloads could be read by the CPU before they are
+    /// Return true when the last committed downloads could be read by the CPU before they are
     /// published
-    [[nodiscard]] bool HasUnprotectedUncommittedFlushes();
+    [[nodiscard]] bool LastCommitUnprotected() const noexcept {
+        return !pending_unprotected_downloads.empty() && pending_unprotected_downloads.back();
+    }
 
     /// Return true when a committed download the CPU can read before its publication is
     /// still in flight
