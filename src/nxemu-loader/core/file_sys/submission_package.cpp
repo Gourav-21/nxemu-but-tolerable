@@ -10,6 +10,7 @@
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/nca_metadata.h"
+#include "core/file_sys/ncz_file.h"
 #include "core/file_sys/partition_filesystem.h"
 #include "core/file_sys/program_metadata.h"
 #include "core/file_sys/submission_package.h"
@@ -317,6 +318,10 @@ void NSP::ReadNCAs(const std::vector<VirtualFile> & files)
             {
                 const std::string id_string = Common::HexToString(rec.nca_id, false);
                 VirtualFile next_file = pfs->GetFile(fmt::format("{}.nca", id_string));
+                if (next_file == nullptr)
+                {
+                    next_file = NczVfsFile::WrapIfNcz(pfs->GetFile(fmt::format("{}.ncz", id_string)));
+                }
 
                 if (next_file == nullptr)
                 {

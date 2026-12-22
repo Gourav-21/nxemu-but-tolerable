@@ -22,8 +22,9 @@ bool GameDirectoryWatcher::IsGameFile(const std::filesystem::path & path)
     std::string extension = Common::FS::PathToUTF8String(path.extension());
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
     return extension == ".nx" || extension == ".xci" || extension == ".dxci" ||
-           extension == ".nsp" || extension == ".dnsp" || extension == ".nro" ||
-           extension == ".nca" || path.filename() == "main" || path.filename() == "main.npdm";
+           extension == ".xcz" || extension == ".nsp" || extension == ".dnsp" ||
+           extension == ".nsz" || extension == ".nro" || extension == ".nca" ||
+           extension == ".ncz" || path.filename() == "main" || path.filename() == "main.npdm";
 }
 
 namespace

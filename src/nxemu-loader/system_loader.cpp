@@ -73,10 +73,13 @@ StorageId GetStorageIdForFrontendSlot(std::optional<FileSys::ContentProviderUnio
 const char * const kSupportedGameExtensions[] = {
     "xci",
     "dxci",
+    "xcz",
     "nsp",
     "dnsp",
+    "nsz",
     "nx",
     "nro",
+    "ncz",
 };
 constexpr uint32_t kSupportedGameExtensionCount = (uint32_t)(sizeof(kSupportedGameExtensions) / sizeof(kSupportedGameExtensions[0]));
 

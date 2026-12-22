@@ -43,12 +43,12 @@ std::string GetLowerExtension(const std::string & path)
 
 bool IsGameExtension(const std::string & ext)
 {
-    return ext == "xci" || ext == "dxci" || ext == "nsp" || ext == "dnsp" || ext == "nx" || ext == "nro";
+    return ext == "xci" || ext == "dxci" || ext == "xcz" || ext == "nsp" || ext == "dnsp" || ext == "nsz" || ext == "nx" || ext == "nro";
 }
 
 bool IsAddOnExtension(const std::string & ext)
 {
-    return ext == "xci" || ext == "dxci" || ext == "nsp" || ext == "dnsp" || ext == "nca";
+    return ext == "xci" || ext == "dxci" || ext == "xcz" || ext == "nsp" || ext == "dnsp" || ext == "nsz" || ext == "nca" || ext == "ncz";
 }
 
 bool IsUpdateDisabled(const std::vector<std::string> & disabled, uint32_t version)
@@ -1223,11 +1223,11 @@ GameListCache::AddOnEntries GameListCache::ReadAddOnEntries(const std::string & 
     };
 
     const std::string ext = GetLowerExtension(path);
-    if (ext == "nsp" || ext == "dnsp")
+    if (ext == "nsp" || ext == "dnsp" || ext == "nsz")
     {
         addNsp(FileSys::NSP(file));
     }
-    else if (ext == "xci" || ext == "dxci")
+    else if (ext == "xci" || ext == "dxci" || ext == "xcz")
     {
         const FileSys::XCI xci(file);
         if (xci.GetStatus() == LoaderResultStatus::Success)
@@ -1351,11 +1351,11 @@ void GameListCache::ReadUpdateMetadata(const UpdateCandidate & candidate, uint64
 
     std::shared_ptr<FileSys::NCA> control;
     const std::string ext = GetLowerExtension(*candidate.path);
-    if (ext == "nsp" || ext == "dnsp")
+    if (ext == "nsp" || ext == "dnsp" || ext == "nsz")
     {
         control = FileSys::NSP(file).GetNCA(updateTitleId, LoaderContentRecordType::Control, LoaderTitleType::Update);
     }
-    else if (ext == "xci" || ext == "dxci")
+    else if (ext == "xci" || ext == "dxci" || ext == "xcz")
     {
         const FileSys::XCI xci(file);
         const std::shared_ptr<FileSys::NSP> nsp = xci.GetStatus() == LoaderResultStatus::Success ? xci.GetSecurePartitionNSP() : nullptr;

@@ -12,6 +12,7 @@
 #include "core/core.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/nca_metadata.h"
+#include "core/file_sys/ncz_file.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs_factory.h"
@@ -22,7 +23,7 @@
 namespace Loader {
 
 AppLoader_NCA::AppLoader_NCA(FileSys::VirtualFile file_)
-    : AppLoader(std::move(file_)), nca(std::make_shared<FileSys::NCA>(file)) {}
+    : AppLoader(FileSys::NczVfsFile::WrapIfNcz(std::move(file_))), nca(std::make_shared<FileSys::NCA>(file)) {}
 
 AppLoader_NCA::~AppLoader_NCA() = default;
 
@@ -34,7 +35,7 @@ void AppLoader_NCA::SetPackedUpdate(FileSys::VirtualFile update, u32 version)
 
 LoaderFileType AppLoader_NCA::IdentifyType(const FileSys::VirtualFile & nca_file)
 {
-    const FileSys::NCA nca(nca_file);
+    const FileSys::NCA nca(FileSys::NczVfsFile::WrapIfNcz(nca_file));
 
     if ((nca.GetStatus() == LoaderResultStatus::Success ||
          (nca.HasRomFSSectionReadFailure() && nca.GetExeFS() == nullptr)) &&

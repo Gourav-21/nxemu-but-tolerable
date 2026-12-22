@@ -86,15 +86,15 @@ LoaderFileType GuessFromFilename(const std::string & name)
     {
         return LoaderFileType::NRO;
     }
-    if (extension == "nca")
+    if (extension == "nca" || extension == "ncz")
     {
         return LoaderFileType::NCA;
     }
-    if (extension == "xci" || extension == "dxci")
+    if (extension == "xci" || extension == "dxci" || extension == "xcz")
     {
         return LoaderFileType::XCI;
     }
-    if (extension == "nsp" || extension == "dnsp")
+    if (extension == "nsp" || extension == "dnsp" || extension == "nsz")
     {
         return LoaderFileType::NSP;
     }
