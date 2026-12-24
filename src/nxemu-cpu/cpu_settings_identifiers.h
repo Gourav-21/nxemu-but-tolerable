@@ -6,6 +6,7 @@ namespace NXCpuSetting
     constexpr const char * SystemCpuAccuracy = "nxcpu:SystemCpuAccuracy";
     constexpr const char * GameCpuBackend = "nxcpu:GameCpuBackend";
     constexpr const char * GameCpuAccuracy = "nxcpu:GameCpuAccuracy";
+    constexpr const char * CpuModel = "nxcpu:CpuModel";
     constexpr const char * CpuDebugMode = "nxcpu:CpuDebugMode";
     constexpr const char * RecordRecompilerAsm = "nxcpu:RecordRecompilerAsm";
     constexpr const char * CpuoptPageTables = "nxcpu:CpuoptPageTables";
@@ -31,5 +32,6 @@ namespace NXCpuSetting
     constexpr const char * GameCpuoptAotTier = "nxcpu:GameCpuoptAotTier";
     constexpr const char * GameCpuoptAotRecomp = "nxcpu:GameCpuoptAotRecomp";
     constexpr const char * NceEnabled = "nxcpu:NceEnabled";
+    constexpr const char * NceMaxSvcId = "nxcpu:NceMaxSvcId";
 
 } // namespace NXCpuSetting
