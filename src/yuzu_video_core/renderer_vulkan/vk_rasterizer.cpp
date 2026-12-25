@@ -261,7 +261,10 @@ void RasterizerVulkan::PrepareDraw(DrawArguments arguments, Func&& draw_func) {
                           .gpu_mapping_gen = gpu_memory ? gpu_memory->MappingGeneration() : 0,
                       });
     }
-    pipeline->Configure(is_indexed, is_indirect_draw);
+    pipeline = pipeline->Configure(is_indexed, is_indirect_draw);
+    if (!pipeline) {
+        return;
+    }
     image_write_stages |= pipeline->ImageWriteStages();
 
     UpdateDynamicStates(blocks);
@@ -823,7 +826,7 @@ void RasterizerVulkan::DispatchCompute(const VideoCommon::IR::ComputeCommand& co
     FlushWork(nullptr);
     gpu_memory->FlushCaching();
 
-    ComputePipeline* const pipeline{pipeline_cache.CurrentComputePipeline(command)};
+    ComputePipeline* pipeline{pipeline_cache.CurrentComputePipeline(command)};
     if (!pipeline) {
         return;
     }
@@ -855,8 +858,11 @@ void RasterizerVulkan::DispatchCompute(const VideoCommon::IR::ComputeCommand& co
                       });
     }
     ComputeDispatchAccesses& dispatch_accesses = compute_accesses;
-    pipeline->Configure(command, *gpu_memory, scheduler, buffer_cache, texture_cache,
-                        dispatch_accesses);
+    pipeline = pipeline->Configure(command, *gpu_memory, scheduler, buffer_cache, texture_cache,
+                                   dispatch_accesses);
+    if (!pipeline) {
+        return;
+    }
     // Converting or rescaling an image draws it, which leaves a render pass open
     end_render_pass();
     // Compute write visibility is published lazily by Scheduler::PendingCompute() on the first
@@ -1068,6 +1074,13 @@ bool RasterizerVulkan::CommitReadbacksForEarlySignal() {
     return !texture_cache.HasUnprotectedDownloads() && !buffer_cache.HasUnprotectedDownloads();
 }
 
+void RasterizerVulkan::DiscardReadbacksForEarlySignal(DAddr addr, u64 size) {
+    std::scoped_lock lock{buffer_cache.mutex};
+    if (buffer_cache.IsRegionGpuModified(addr, size)) {
+        buffer_cache.EngineWriteMemory(addr, size);
+    }
+}
+
 VideoCore::SharedPageAccess RasterizerVulkan::ObserveSharedPage(DAddr addr, u64 size) {
     bool deferred = false;
     {
@@ -1172,8 +1185,9 @@ void RasterizerVulkan::InvalidateInner(std::span<const std::pair<DAddr, std::siz
     }
     if (True(caches & VideoCommon::CacheType::TextureCache)) {
         std::scoped_lock lock{texture_cache.mutex};
+        const bool keep_tracked = VideoCore::gpu_thread_role == VideoCore::GpuThreadRole::Draw;
         for (const auto& [addr, size] : sequences) {
-            texture_cache.WriteMemory(addr, size);
+            texture_cache.WriteMemory(addr, size, keep_tracked);
         }
     }
     {
@@ -1774,7 +1788,8 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     }
     {
         std::scoped_lock lock_texture{texture_cache.mutex};
-        texture_cache.WriteMemory(*cpu_addr, copy_size);
+        texture_cache.WriteMemory(*cpu_addr, copy_size,
+                                  VideoCore::gpu_thread_role == VideoCore::GpuThreadRole::Draw);
     }
     pipeline_cache.InvalidateRegion(*cpu_addr, copy_size);
     query_cache.InvalidateRegion(*cpu_addr, copy_size);

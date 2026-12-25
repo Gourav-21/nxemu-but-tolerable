@@ -600,12 +600,12 @@ RasterizerMetal::DirectTable RasterizerMetal::BuildDirectTextureTable(
 // Maxwell's shader stages, and header indexing from linked_tsc. Otherwise the
 // same walk in declaration order, which is what SPIRV-Cross numbers by.
 bool RasterizerMetal::ConfigureComputeResources(
-    const VideoCommon::IR::ComputeCommand& qmd, const ComputePipeline& pipeline,
+    const VideoCommon::IR::ComputeCommand& qmd, ComputePipeline& pipeline,
     StagingBufferRef& out_argument_buffer, StagingBufferRef& out_table_argument_buffer,
     std::array<u32, 6>& out_rescaling_masks,
     std::array<u32, BufferCache::MAX_WRITE_TRACK_SLOTS * 2>& out_write_tracking,
     u32& out_write_tracking_bytes, RuntimeImageWriteState& out_runtime_image_writes,
-    ComputeDispatchAccesses& out_accesses) {
+    ComputeDispatchAccesses& out_accesses, ComputePipeline** out_pipeline) {
     out_accesses.Reset();
     out_table_argument_buffer = {};
     out_rescaling_masks.fill(0);
@@ -707,6 +707,16 @@ bool RasterizerMetal::ConfigureComputeResources(
             return false;
         }
         out_table_argument_buffer = direct_table.buffer;
+    }
+    if (out_pipeline != nullptr && pipeline.HasNumericTypeBindings()) [[unlikely]] {
+        *out_pipeline = pipeline.ResolveNumericVariant(
+            qmd, std::span<const VideoCommon::ImageViewInOut>(views.data(), views.size()),
+            [&](VideoCommon::ImageViewId id) noexcept {
+                return m_texture_cache.GetImageView(id).format;
+            });
+        if (*out_pipeline == nullptr) {
+            return false;
+        }
     }
 
     // Texel buffers are linear textures the *buffer* cache builds. The texture
@@ -1127,7 +1137,7 @@ void RasterizerMetal::DispatchCompute(const VideoCommon::IR::ComputeCommand& com
     // See the note in Clear(): the same FlushWork()/++m_draw_counter pair is
     // out here for the same bisect, and for the same Z-A striping.
 
-    ComputePipeline* const pipeline = m_pipeline_cache.CurrentComputePipeline(command);
+    ComputePipeline* pipeline = m_pipeline_cache.CurrentComputePipeline(command);
     if (pipeline == nullptr) {
         static std::atomic<u32> skipped{0};
         const u32 n = ++skipped;
@@ -1175,10 +1185,11 @@ void RasterizerMetal::DispatchCompute(const VideoCommon::IR::ComputeCommand& com
     u32 compute_write_tracking_bytes = 0;
     RuntimeImageWriteState runtime_image_writes{};
     ComputeDispatchAccesses dispatch_accesses{};
+    ComputePipeline* active_pipeline = pipeline;
     if (!ConfigureComputeResources(command, *pipeline, argument_buffer, table_argument_buffer,
                                    compute_rescaling_masks, compute_write_tracking,
                                    compute_write_tracking_bytes, runtime_image_writes,
-                                   dispatch_accesses)) {
+                                   dispatch_accesses, &active_pipeline)) {
         static std::atomic<u32> skipped{0};
         const u32 count = ++skipped;
         if (std::has_single_bit(count)) {
@@ -1187,6 +1198,7 @@ void RasterizerMetal::DispatchCompute(const VideoCommon::IR::ComputeCommand& com
         }
         return;
     }
+    pipeline = active_pipeline;
 
     const auto finish_runtime_image_writes = [&]() {
         if (runtime_image_writes.mask_words == 0 || !runtime_image_writes.has_candidates ||
@@ -2000,6 +2012,9 @@ void RasterizerMetal::Query(const VideoCommon::IR::QueryCommand& command) {
         }
         return;
     }
+    if (payload_device_addr != 0) {
+        DiscardReadbacksForEarlySignal(payload_device_addr, has_timeout ? 16u : 4u);
+    }
     publish();
     if (is_fence) {
         SignalReference();
@@ -2197,6 +2212,13 @@ bool RasterizerMetal::CommitReadbacksForEarlySignal() {
     return !m_texture_cache.HasUnprotectedDownloads() && !m_buffer_cache.HasUnprotectedDownloads();
 }
 
+void RasterizerMetal::DiscardReadbacksForEarlySignal(DAddr addr, u64 size) {
+    std::scoped_lock lock{m_buffer_cache.mutex};
+    if (m_buffer_cache.IsRegionGpuModified(addr, size)) {
+        m_buffer_cache.EngineWriteMemory(addr, size);
+    }
+}
+
 VideoCore::SharedPageAccess RasterizerMetal::ObserveSharedPage(DAddr addr, u64 size) {
     bool deferred = false;
     {
@@ -2272,7 +2294,8 @@ void RasterizerMetal::InvalidateRegion(DAddr addr, u64 size, CacheType which) {
     InvalidatePendingOcclusion(addr, size);
     if (True(which & CacheType::TextureCache)) {
         std::scoped_lock lock{m_texture_cache.mutex};
-        m_texture_cache.WriteMemory(addr, size);
+        m_texture_cache.WriteMemory(addr, size,
+                                    VideoCore::gpu_thread_role == VideoCore::GpuThreadRole::Draw);
     }
     if (True(which & CacheType::BufferCache)) {
         std::scoped_lock lock{m_buffer_cache.mutex};
@@ -2307,11 +2330,12 @@ void RasterizerMetal::InvalidateSequences(
     }
     {
         std::scoped_lock lock{m_texture_cache.mutex};
+        const bool keep_tracked = VideoCore::gpu_thread_role == VideoCore::GpuThreadRole::Draw;
         for (const auto& [addr, size] : sequences) {
             if (addr == 0 || size == 0) {
                 continue;
             }
-            m_texture_cache.WriteMemory(addr, size);
+            m_texture_cache.WriteMemory(addr, size, keep_tracked);
         }
     }
     {
@@ -2615,6 +2639,10 @@ void RasterizerMetal::DrainPendingXfb(XfbDrain drain) {
             // WriteBlockUnsafe on purpose, the same bytes already reached the
             // cache buffer through the GPU gather, so no invalidation is wanted.
             gpu_memory->WriteBlockUnsafe(destination.guest_address, scratch.data(), total_bytes);
+            for (const std::pair<DAddr, size_t>& range :
+                 gpu_memory->GetSubmappedDeviceRange(destination.guest_address, total_bytes)) {
+                m_coherence_manager.Readbacks().Record(range.first, range.second);
+            }
         }
         m_transform_feedback.ReleaseCaptureSegment(pending.capture);
         consumed.push_back(&pending);
@@ -3018,13 +3046,13 @@ void RasterizerMetal::AccelerateInlineToMemory(GPUVAddr address, size_t copy_siz
         return;
     }
     gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
-    m_gpu.InvalidateRegion(*cpu_addr, copy_size);
+    InvalidateRegion(*cpu_addr, copy_size);
 
     std::scoped_lock lock{m_buffer_cache.mutex};
     // The handles of a constant buffer no host buffer holds are read from guest memory
     m_buffer_cache.NoteEngineWrite();
     if (!m_buffer_cache.InlineMemory(*cpu_addr, copy_size, memory)) {
-        m_gpu.InvalidateRegion(*cpu_addr, copy_size);
+        InvalidateRegion(*cpu_addr, copy_size);
     }
 }
 

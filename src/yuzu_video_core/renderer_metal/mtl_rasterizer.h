@@ -120,6 +120,7 @@ public:
     void WaitProtectedBufferDownloads(DAddr addr, u64 size) override;
     bool HasPendingResult(DAddr addr, u64 size) override;
     bool CommitReadbacksForEarlySignal() override;
+    void DiscardReadbacksForEarlySignal(DAddr addr, u64 size) override;
     void FlushRegion(DAddr addr, u64 size,
                      VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     bool MustFlushRegion(DAddr addr, u64 size,
@@ -515,10 +516,11 @@ private:
 
     /// Writes one argument buffer PER STAGE - never one shared: SPIRV-Cross
     /// numbers `[[id(N)]]` from zero independently for each stage.
-    void ConfigureGraphicsResources(const GraphicsPipeline& pipeline, bool is_indexed,
+    void ConfigureGraphicsResources(GraphicsPipeline& pipeline, bool is_indexed,
                                     std::array<StageResources, NUM_PIPELINE_STAGES>& out,
                                     bool descriptors_synced = false,
-                                    VtgStageBindings* vtg_bindings = nullptr);
+                                    VtgStageBindings* vtg_bindings = nullptr,
+                                    GraphicsPipeline** out_pipeline = nullptr);
 
     // The stages of DrawImpl, in order. Those that return a bool drop the draw when it is false.
 
@@ -529,7 +531,7 @@ private:
     [[nodiscard]] bool TestDrawPredicate(DrawContext& draw);
     /// Returns the submission the bindings are made for
     [[nodiscard]] u64 BeginDrawBindings(const DrawContext& draw);
-    void BindDrawResources(DrawContext& draw);
+    [[nodiscard]] bool BindDrawResources(DrawContext& draw);
     [[nodiscard]] bool ResolveDrawIndices(DrawContext& draw);
     void ResolveVertexStreams(DrawContext& draw);
     /// Raster, depth and stencil state
@@ -617,12 +619,12 @@ private:
     };
 
     [[nodiscard]] bool ConfigureComputeResources(
-        const VideoCommon::IR::ComputeCommand& qmd, const ComputePipeline& pipeline,
+        const VideoCommon::IR::ComputeCommand& qmd, ComputePipeline& pipeline,
         StagingBufferRef& out_argument_buffer, StagingBufferRef& out_table_argument_buffer,
         std::array<u32, 6>& out_rescaling_masks,
         std::array<u32, BufferCache::MAX_WRITE_TRACK_SLOTS * 2>& out_write_tracking,
         u32& out_write_tracking_bytes, RuntimeImageWriteState& out_runtime_image_writes,
-        ComputeDispatchAccesses& out_accesses);
+        ComputeDispatchAccesses& out_accesses, ComputePipeline** out_pipeline = nullptr);
 
     const VideoCommon::IR::DrawBlocks* ir_draw{};
     Tegra::GPU& m_gpu;
