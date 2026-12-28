@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/asserts.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 #include "yuzu_video_core/engines/kepler_memory.h"
 #include "yuzu_video_core/engines/maxwell_3d.h"
 #include "yuzu_video_core/memory_manager.h"
@@ -25,14 +25,18 @@ void KeplerMemory::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
 
 void KeplerMemory::ConsumeSinkImpl() {
     for (auto [method, value] : method_sink) {
-        regs.reg_array[method] = value;
+        if (method < Regs::NUM_REGS) {
+            regs.reg_array[method] = value;
+        }
     }
     method_sink.clear();
 }
 
-void KeplerMemory::CallMethod(u32 method, u32 method_argument, bool) {
-    ASSERT_MSG(method < Regs::NUM_REGS,
-               "Invalid KeplerMemory register, increase the size of the Regs structure");
+void KeplerMemory::CallMethod(uint32_t method, uint32_t method_argument, bool) {
+    if (method >= Regs::NUM_REGS) {
+        LOG_ERROR(HW_GPU, "Invalid KeplerMemory register 0x{:x}", method);
+        return;
+    }
 
     regs.reg_array[method] = method_argument;
 
@@ -48,14 +52,14 @@ void KeplerMemory::CallMethod(u32 method, u32 method_argument, bool) {
     }
 }
 
-void KeplerMemory::CallMultiMethod(u32 method, const u32* base_start, u32 amount,
-                                   u32 methods_pending) {
+void KeplerMemory::CallMultiMethod(uint32_t method, const uint32_t* base_start, uint32_t amount,
+                                   uint32_t methods_pending) {
     switch (method) {
     case KEPLERMEMORY_REG_INDEX(data):
         upload_state.ProcessData(base_start, amount);
         return;
     default:
-        for (u32 i = 0; i < amount; i++) {
+        for (uint32_t i = 0; i < amount; i++) {
             CallMethod(method, base_start[i], methods_pending - i <= 1);
         }
         break;

@@ -11,9 +11,9 @@
 #include <utility>
 
 #include "common/asserts.h"
-#include "yuzu_common/logging/log.h"
 #include "common/scope_exit.h"
 #include <cstdint>
+#include "module_common/log.h"
 #include "yuzu_common/common_funcs.h"
 #include "common/thread.h"
 #include "yuzu_common/thread_worker.h"
@@ -128,6 +128,11 @@ struct KernelCore::Impl {
         next_thread_id = 1;
 
         preemption_event = nullptr;
+
+        // A name holds a reference on its object, which would outlive the shutdown.
+        if (object_name_global_data) {
+            KObjectName::DeleteAll(system.Kernel());
+        }
 
         // Cleanup persistent kernel objects
         auto CleanupObject = [](KAutoObject* obj) {
@@ -1078,6 +1083,10 @@ static std::jthread RunHostThreadFunc(KernelCore& kernel, KProcess* process,
 
             // Run the callback.
             func_();
+
+            // Closing the process below takes the scheduler lock, after the thread is destroyed.
+            // It can't be the current thread anymore.
+            kernel.SetCurrentEmuThread(nullptr);
 
             // Close the thread.
             // This will free the process if it is the last reference.

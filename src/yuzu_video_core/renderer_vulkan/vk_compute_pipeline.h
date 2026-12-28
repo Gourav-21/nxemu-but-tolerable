@@ -12,10 +12,11 @@
 
 #include <boost/container/small_vector.hpp>
 
-#include "yuzu_common/common_types.h"
+#include <array>
+#include <cstdint>
 #include "yuzu_video_core/renderer_vulkan/native_pipeline_build_queue.h"
 #include "yuzu_shader_recompiler/shader_info.h"
-#include "yuzu_video_core/renderer_vulkan/descriptor_lookup.h"
+#include "yuzu_video_core/descriptor_lookup.h"
 #include "yuzu_video_core/renderer_vulkan/numeric_type_variants.h"
 #include "yuzu_video_core/ir/compute_batch_tracker.h"
 #include "yuzu_video_core/ir/compute_command.h"
@@ -30,58 +31,15 @@ class ShaderNotify;
 }
 
 namespace Vulkan {
+
+using VideoCommon::CompactStageInfo;
+using VideoCommon::DescriptorCbufReader;
+using VideoCommon::DrawDescriptorCache;
 class Device;
 class PipelineStatistics;
 class Scheduler;
 
-struct ComputeDispatchAccesses {
-    static constexpr size_t MaxBuffers = 48;
-    static constexpr size_t MaxImages = 24;
-    using BufferSpan = VideoCommon::IR::ComputeBufferSpan<VkBuffer>;
-    using ImageSpan = VideoCommon::IR::ComputeImageSpan<VkImage>;
-
-    std::array<BufferSpan, MaxBuffers> buffers{};
-    std::array<ImageSpan, MaxImages> images{};
-    size_t num_buffers{};
-    size_t num_images{};
-    bool untracked{};
-    bool has_image_writes{};
-    bool dynamic_image_reads{};
-
-    void Reset() noexcept {
-        num_buffers = 0;
-        num_images = 0;
-        untracked = false;
-        has_image_writes = false;
-        dynamic_image_reads = false;
-    }
-
-    void PushBuffer(VkBuffer buf, u64 off, u64 sz, u64 dev_addr, u64 dev_size,
-                    bool is_write) noexcept {
-        if (num_buffers >= MaxBuffers) {
-            untracked = true;
-            return;
-        }
-        buffers[num_buffers++] = BufferSpan{buf, off, sz, dev_addr, dev_size, is_write};
-    }
-
-    void PushImage(VkImage img, u32 img_id, bool is_write) noexcept {
-        has_image_writes |= is_write;
-        if (num_images >= MaxImages) {
-            untracked = true;
-            return;
-        }
-        images[num_images++] = ImageSpan{img, img_id, is_write};
-    }
-
-    [[nodiscard]] std::span<const BufferSpan> Buffers() const noexcept {
-        return std::span<const BufferSpan>(buffers.data(), num_buffers);
-    }
-
-    [[nodiscard]] std::span<const ImageSpan> Images() const noexcept {
-        return std::span<const ImageSpan>(images.data(), num_images);
-    }
-};
+using ComputeDispatchAccesses = VideoCommon::IR::ComputeDispatchAccesses<VkBuffer, VkImage>;
 
 class ComputePipeline {
 public:
@@ -91,7 +49,8 @@ public:
                              NativePipelineBuildQueue* thread_worker,
                              PipelineStatistics* pipeline_statistics,
                              VideoCore::ShaderNotify* shader_notify, const Shader::Info& info,
-                             vk::ShaderModule spv_module, StagingBufferPool& staging_pool);
+                             vk::ShaderModule spv_module, StagingBufferPool& staging_pool,
+                             NativePipelineBuildQueue* inline_limit = nullptr);
 
     ComputePipeline& operator=(ComputePipeline&&) noexcept = delete;
     ComputePipeline(ComputePipeline&&) noexcept = delete;
@@ -158,9 +117,9 @@ private:
     bool has_runtime_image_candidates{};
     bool needs_exact_image_writes{};
 
-    u32 num_textures{};
-    u32 num_combined_samplers{};
-    u32 num_image_elements{};
+    uint32_t num_textures{};
+    uint32_t num_combined_samplers{};
+    uint32_t num_image_elements{};
     size_t num_descriptor_entries{};
 
     std::unique_ptr<DrawDescriptorCache<VideoCommon::SamplerId>> sampler_lookup;
@@ -168,29 +127,28 @@ private:
     VideoCommon::ComputeUniformBufferSizes uniform_buffer_sizes{};
 
     vk::ShaderModule spv_module;
-    vk::DescriptorSetLayout descriptor_set_layout;
+    VkDescriptorSetLayout descriptor_set_layout{}; ///< Owned by the PipelineLayoutCache
     DescriptorAllocator descriptor_allocator;
-    vk::PipelineLayout pipeline_layout;
+    VkPipelineLayout pipeline_layout{}; ///< Owned by the PipelineLayoutCache
     vk::DescriptorUpdateTemplate descriptor_update_template;
     vk::Pipeline pipeline;
 
     /// Set 1: the TIC/TSC tables indexed by direct textures and runtime samplers
-    vk::DescriptorSetLayout texture_table_set_layout;
     DescriptorAllocator texture_table_allocator;
     std::vector<VkDescriptorSetLayoutBinding> texture_table_bindings;
     std::shared_ptr<const std::vector<VkDescriptorImageInfo>> texture_table_data;
-    u64 texture_table_version{};
+    uint64_t texture_table_version{};
     /// Entries of the direct texture descriptors, and the largest one
-    u32 num_direct_textures{};
-    u32 max_direct_textures{};
+    uint32_t num_direct_textures{};
+    uint32_t max_direct_textures{};
     /// Version of the texture cache table the set 1 data was built from
-    u64 runtime_table_version{};
+    uint64_t runtime_table_version{};
     /// Rescaling flag of each direct texture descriptor
-    std::vector<u8> runtime_table_scales;
+    std::vector<uint8_t> runtime_table_scales;
     // Only used by the worker thread
     VkDescriptorSet texture_table_set{};
     size_t texture_table_set_index{};
-    u64 texture_table_set_version{};
+    uint64_t texture_table_set_version{};
 
     std::condition_variable build_condvar;
     std::mutex build_mutex;

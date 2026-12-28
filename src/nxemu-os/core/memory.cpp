@@ -34,6 +34,8 @@
 #include "core/memory.h"
 #include "core/nce_write_streams.h"
 #include "core/nce_written_ranges.h"
+#include "module_common/assert_format.h"
+#include "module_common/log.h"
 #include "nxemu-video/video_settings_identifiers.h"
 #include "os_settings.h"
 #include "core/atomic_ops.h"
@@ -41,12 +43,11 @@
 #include "yuzu_common/hardware_properties.h"
 #include "core/spin_then_block_mutex.h"
 #include "core/heap_tracker.h"
-#include "yuzu_common/logging/log.h"
 #include "common/make_unique_for_overwrite.h"
+#include "common/process_barrier.h"
 #include "yuzu_common/page_table.h"
 #include "common/scope_exit.h"
 #include "common/swap.h"
-#include "yuzu_common/assert_format.h"
 #include <nxemu-cpu/cpu_settings_identifiers.h>
 #include <nxemu-module-spec/video.h>
 
@@ -54,27 +55,6 @@ extern IModuleSettings * g_settings;
 
 namespace Core::Memory
 {
-
-static bool ProtectOnlyReadCachedPages()
-{
-#if !defined(__APPLE__)
-    // Vulkan downloads images on a CPU read, never buffers
-    static const bool enabled = osSettings.use_reactive_flushing &&
-                                g_settings->GetInt(NXVideoSetting::GraphicsAPI) == static_cast<int32_t>(RendererBackend::Vulkan);
-    return enabled;
-#else
-    return false;
-#endif
-}
-
-static bool UseWriteTrackMap()
-{
-#if defined(_M_X64) || defined(__x86_64__)
-    return ProtectOnlyReadCachedPages();
-#else
-    return false;
-#endif
-}
 
 namespace
 {
@@ -110,6 +90,13 @@ struct Memory::Impl
     void SetCurrentPageTable(Kernel::KProcess & process)
     {
         current_page_table = &process.GetKPageTable().GetImpl();
+#if !defined(__APPLE__)
+        // Read once per process: each game has its own settings, and page protections must not
+        // change rules while it runs. Vulkan downloads images on a CPU read, never buffers.
+        protect_only_read_cached_pages =
+            osSettings.use_reactive_flushing &&
+            g_settings->GetInt(NXVideoSetting::GraphicsAPI) == static_cast<int32_t>(RendererBackend::Vulkan);
+#endif
 
         const bool fastmem = !g_settings->GetBool(NXCpuSetting::CpuDebugMode) ||
                              g_settings->GetBool(NXCpuSetting::CpuoptFastmem);
@@ -131,6 +118,20 @@ struct Memory::Impl
         buffer = std::addressof(*heap_tracker);
 #else
         buffer = std::addressof(system.DeviceMemory().buffer);
+#endif
+    }
+
+    bool ProtectOnlyReadCachedPages() const
+    {
+        return protect_only_read_cached_pages;
+    }
+
+    bool UseWriteTrackMap() const
+    {
+#if defined(_M_X64) || defined(__x86_64__)
+        return ProtectOnlyReadCachedPages();
+#else
+        return false;
 #endif
     }
 
@@ -1603,6 +1604,13 @@ struct Memory::Impl
         if (WriteTracking())
         {
             HarvestWriteMarks();
+            // A write skips the mark when the page has one. Guest code may have seen the mark this
+            // harvest took before its write left the processor: wait until every such write is
+            // visible, since only the copy made after this report will hold it.
+            if (!harvested_pages.empty())
+            {
+                Common::ProcessMemoryBarrier();
+            }
         }
         HarvestWrittenPages();
         for (const uint64_t page : harvested_pages)
@@ -2905,6 +2913,7 @@ struct Memory::Impl
     std::set<uint64_t> nce_ever_direct_read_pages;
 #endif
 
+    bool protect_only_read_cached_pages = false;
     std::optional<Common::HeapTracker> heap_tracker;
 #ifdef __linux__
     Common::HeapTracker * buffer{};
@@ -3220,7 +3229,7 @@ bool Memory::ProtectsReadCachedRegions()
 #if defined(__APPLE__)
     return impl->buffer->UsesNce() && osSettings.use_reactive_flushing;
 #elif defined(_M_X64) || defined(__x86_64__)
-    return ProtectOnlyReadCachedPages() && impl->current_page_table &&
+    return impl->ProtectOnlyReadCachedPages() && impl->current_page_table &&
            impl->current_page_table->fastmem_arena;
 #else
     return false;
@@ -3251,7 +3260,7 @@ bool Memory::ProtectsQueryResults()
     // Not tied to background readbacks: that setting only lets fences skip download waits.
     // Protected results are exact and cheap, and unprotected ones can be read stale.
     // Matches where a ReadCached watch denies access
-    return ProtectOnlyReadCachedPages() && impl->current_page_table &&
+    return impl->ProtectOnlyReadCachedPages() && impl->current_page_table &&
            impl->current_page_table->fastmem_arena;
 #else
     // An NCE fault invalidates the page without waiting for the result
@@ -3419,6 +3428,28 @@ bool Memory::NceTrackReads(uint64_t vaddr)
         }
     }
     return host_ready;
+#elif defined(__linux__)
+    const uint64_t page = vaddr >> YUZU_PAGEBITS;
+    if (!impl->ProtectOnlyReadCachedPages() || !impl->IsReadCachedPage(page))
+    {
+        return false;
+    }
+    const uint8_t * const pointer = impl->GetPointerImpl(vaddr & ~YUZU_PAGEMASK, []() {}, []() {});
+    if (pointer == nullptr)
+    {
+        return false;
+    }
+    // A new area each time: the ones kept per core do not tell when the GPU writes them again
+    RasterizerDownloadArea request{};
+    request.release = true;
+    (void)impl->system.GetVideo().HandleRasterizerDownload(pointer, YUZU_PAGESIZE, request);
+    // Something that is never downloaded can still hold the page
+    if (impl->IsReadCachedPage(page))
+    {
+        return false;
+    }
+    impl->buffer->DeferredMapSeparateHeap(vaddr);
+    return true;
 #else
     return false;
 #endif

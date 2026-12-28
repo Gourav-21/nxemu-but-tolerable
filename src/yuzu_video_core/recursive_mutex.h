@@ -7,24 +7,31 @@
 #include <mutex>
 #include <shared_mutex>
 
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 #include "common/spin_lock.h"
+#include "yuzu_video_core/lock_order.h"
 
 namespace Common {
 
 class RecursiveMutex {
 public:
-    RecursiveMutex() = default;
+    explicit RecursiveMutex([[maybe_unused]] const char* name_ = "unnamed")
+#ifdef NXEMU_CHECK_LOCK_ORDER
+        : name{name_}
+#endif
+    {
+    }
     RecursiveMutex(const RecursiveMutex&) = delete;
     RecursiveMutex& operator=(const RecursiveMutex&) = delete;
 
     /// Spins before it sleeps: the holder's unlock doesn't have to wake a spinning thread
     void lock() {
-        const u64 self = ThisThreadId();
+        const uint64_t self = ThisThreadId();
         if (IsOwnedBy(self)) {
             ++depth;
             return;
         }
+        LockOrder::Wait(this, Name());
         if (!plain_lock.try_lock()) {
             waiters.fetch_add(1, std::memory_order_relaxed);
             if (!TrySpinLock()) {
@@ -40,7 +47,7 @@ public:
     }
 
     bool try_lock() {
-        const u64 self = ThisThreadId();
+        const uint64_t self = ThisThreadId();
         if (IsOwnedBy(self)) {
             ++depth;
             return true;
@@ -61,8 +68,8 @@ public:
     }
 
 private:
-    static constexpr u64 NoOwner = 0;
-    static constexpr u32 MaxSpins = 4096;
+    static constexpr uint64_t NoOwner = 0;
+    static constexpr uint32_t MaxSpins = 4096;
 
 #ifdef _MSC_VER
     // MSVC's std::shared_mutex is a bare SRW lock, with less bookkeeping than its std::mutex
@@ -71,27 +78,37 @@ private:
     using PlainLock = std::mutex;
 #endif
 
-    static u64 ThisThreadId() noexcept {
-        static std::atomic<u64> next_id{NoOwner + 1};
-        thread_local const u64 id = next_id.fetch_add(1, std::memory_order_relaxed);
+    static uint64_t ThisThreadId() noexcept {
+        static std::atomic<uint64_t> next_id{NoOwner + 1};
+        thread_local const uint64_t id = next_id.fetch_add(1, std::memory_order_relaxed);
         return id;
     }
 
-    bool IsOwnedBy(u64 thread_id) const noexcept {
+    bool IsOwnedBy(uint64_t thread_id) const noexcept {
         return owner.load(std::memory_order_relaxed) == thread_id;
     }
 
-    void TakeOwnership(u64 thread_id) noexcept {
+    void TakeOwnership(uint64_t thread_id) noexcept {
         owner.store(thread_id, std::memory_order_relaxed);
         depth = 1;
+        LockOrder::Take(this, Name());
     }
 
     void ReleaseOwnership() noexcept {
+        LockOrder::Release(this);
         owner.store(NoOwner, std::memory_order_relaxed);
     }
 
+    const char* Name() const noexcept {
+#ifdef NXEMU_CHECK_LOCK_ORDER
+        return name;
+#else
+        return nullptr;
+#endif
+    }
+
     bool TrySpinLock() noexcept {
-        for (u32 spin = 0; spin < MaxSpins; ++spin) {
+        for (uint32_t spin = 0; spin < MaxSpins; ++spin) {
             if (IsOwnedBy(NoOwner) && plain_lock.try_lock()) {
                 return true;
             }
@@ -100,10 +117,13 @@ private:
         return false;
     }
 
-    std::atomic<u64> owner{NoOwner};
-    std::atomic<u32> waiters{0};
-    u32 depth = 0;
+    std::atomic<uint64_t> owner{NoOwner};
+    std::atomic<uint32_t> waiters{0};
+    uint32_t depth = 0;
     PlainLock plain_lock;
+#ifdef NXEMU_CHECK_LOCK_ORDER
+    const char* name;
+#endif
 };
 
 /// Locks both without a fixed order, like std::lock. The one of MSVC and libc++ yields the time

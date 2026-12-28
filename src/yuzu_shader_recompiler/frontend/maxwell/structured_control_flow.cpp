@@ -15,7 +15,7 @@
 #include <boost/intrusive/list.hpp>
 
 #include "common/polyfill_ranges.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 #include "yuzu_shader_recompiler/environment.h"
 #include "yuzu_shader_recompiler/frontend/ir/basic_block.h"
 #include "yuzu_shader_recompiler/frontend/ir/ir_emitter.h"
@@ -96,7 +96,7 @@ struct Statement : ListBaseHook {
         : block{block_}, up{up_}, type{StatementType::Code} {}
     Statement(Goto, Statement* cond_, Node label_, Statement* up_)
         : label{label_}, cond{cond_}, up{up_}, type{StatementType::Goto} {}
-    Statement(Label, u32 id_, Statement* up_) : id{id_}, up{up_}, type{StatementType::Label} {}
+    Statement(Label, uint32_t id_, Statement* up_) : id{id_}, up{up_}, type{StatementType::Label} {}
     Statement(If, Statement* cond_, Tree&& children_, Statement* up_)
         : children{std::move(children_)}, cond{cond_}, up{up_}, type{StatementType::If} {}
     Statement(Loop, Statement* cond_, Tree&& children_, Statement* up_)
@@ -112,14 +112,14 @@ struct Statement : ListBaseHook {
     Statement(Not, Statement* op_, Statement* up_) : op{op_}, up{up_}, type{StatementType::Not} {}
     Statement(Or, Statement* op_a_, Statement* op_b_, Statement* up_)
         : op_a{op_a_}, op_b{op_b_}, up{up_}, type{StatementType::Or} {}
-    Statement(SetVariable, u32 id_, Statement* op_, Statement* up_)
+    Statement(SetVariable, uint32_t id_, Statement* op_, Statement* up_)
         : op{op_}, id{id_}, up{up_}, type{StatementType::SetVariable} {}
-    Statement(SetIndirectBranchVariable, IR::Reg branch_reg_, s32 branch_offset_, Statement* up_)
+    Statement(SetIndirectBranchVariable, IR::Reg branch_reg_, int32_t branch_offset_, Statement* up_)
         : branch_offset{branch_offset_},
           branch_reg{branch_reg_}, up{up_}, type{StatementType::SetIndirectBranchVariable} {}
-    Statement(Variable, u32 id_, Statement* up_)
+    Statement(Variable, uint32_t id_, Statement* up_)
         : id{id_}, up{up_}, type{StatementType::Variable} {}
-    Statement(IndirectBranchCond, u32 location_, Statement* up_)
+    Statement(IndirectBranchCond, uint32_t location_, Statement* up_)
         : location{location_}, up{up_}, type{StatementType::IndirectBranchCond} {}
 
     ~Statement() {
@@ -135,13 +135,13 @@ struct Statement : ListBaseHook {
         IR::Condition guest_cond;
         Statement* op;
         Statement* op_a;
-        u32 location;
-        s32 branch_offset;
+        uint32_t location;
+        int32_t branch_offset;
     };
     union {
         Statement* cond;
         Statement* op_b;
-        u32 id;
+        uint32_t id;
         IR::Reg branch_reg;
     };
     Statement* up{};
@@ -168,7 +168,7 @@ std::string DumpExpr(const Statement* stmt) {
     }
 }
 
-[[maybe_unused]] std::string DumpTree(const Tree& tree, u32 indentation = 0) {
+[[maybe_unused]] std::string DumpTree(const Tree& tree, uint32_t indentation = 0) {
     std::string ret;
     std::string indent(indentation, ' ');
     for (Tree::const_iterator stmt = tree.begin(); stmt != tree.end(); ++stmt) {
@@ -392,7 +392,7 @@ private:
 
     std::vector<Node> BuildTree(Flow::CFG& cfg) {
         CheckInlinedSize(cfg.Functions());
-        u32 label_id{0};
+        uint32_t label_id{0};
         std::vector<Node> gotos;
         Flow::Function& first_function{cfg.Functions().front()};
         BuildTree(cfg, first_function, label_id, gotos, root_stmt.children.end(), std::nullopt);
@@ -406,12 +406,12 @@ private:
     // tree would hold more blocks than MaxInlinedBlocks (or than the program has, if more) is
     // refused.
     void CheckInlinedSize(std::span<const Flow::Function> functions) {
-        u64 program_blocks{};
+        uint64_t program_blocks{};
         for (const Flow::Function& function : functions) {
             program_blocks += function.blocks.size();
         }
-        const u64 budget{std::max(program_blocks, MaxInlinedBlocks)};
-        std::vector<std::optional<u64>> sizes(functions.size());
+        const uint64_t budget{std::max(program_blocks, MaxInlinedBlocks)};
+        std::vector<std::optional<uint64_t>> sizes(functions.size());
         std::vector<bool> active(functions.size());
         if (InlinedSize(functions, 0, budget, sizes, active, 0) > budget) {
             throw NotImplementedException("Inlining the calls makes more than {} blocks", budget);
@@ -420,8 +420,8 @@ private:
 
     // The blocks of functions[id] with its calls inlined, at most budget + 1. Each function is
     // counted once; the recursion is as deep as the calls nest, which MaxCallDepth bounds.
-    u64 InlinedSize(std::span<const Flow::Function> functions, size_t id, u64 budget,
-                    std::vector<std::optional<u64>>& sizes, std::vector<bool>& active,
+    uint64_t InlinedSize(std::span<const Flow::Function> functions, size_t id, uint64_t budget,
+                    std::vector<std::optional<uint64_t>>& sizes, std::vector<bool>& active,
                     size_t depth) {
         if (sizes[id]) {
             return *sizes[id];
@@ -434,10 +434,10 @@ private:
             throw NotImplementedException("A call nested deeper than {}", MaxCallDepth);
         }
         active[id] = true;
-        u64 size{functions[id].blocks.size()};
+        uint64_t size{functions[id].blocks.size()};
         for (const Flow::Block& block : functions[id].blocks) {
             if (block.end_class == Flow::EndClass::Call) {
-                const u64 callee{
+                const uint64_t callee{
                     InlinedSize(functions, block.function_call, budget, sizes, active, depth + 1)};
                 size = std::min(size + callee, budget + 1);
             }
@@ -447,7 +447,7 @@ private:
         return size;
     }
 
-    void BuildTree(Flow::CFG& cfg, Flow::Function& function, u32& label_id,
+    void BuildTree(Flow::CFG& cfg, Flow::Function& function, uint32_t& label_id,
                    std::vector<Node>& gotos, Node function_insert_point,
                    std::optional<Node> return_label) {
         // A call is built by inlining the called function. A function that calls itself,
@@ -477,6 +477,14 @@ private:
             const Node label_it{root.insert(function_insert_point, *label)};
             local_labels.emplace(&block, label_it);
             ++label_id;
+        }
+        if (function.entry_block != &*function.blocks.begin()) {
+            // The blocks below the entry point would run first: jump over them.
+            Statement* const always_cond{pool.Create(Identity{}, IR::Condition{true}, &root_stmt)};
+            const Node entry_label{local_labels.at(function.entry_block)};
+            gotos.push_back(
+                root.insert(local_labels.at(&*function.blocks.begin()),
+                            *pool.Create(Goto{}, always_cond, entry_label, &root_stmt)));
         }
         for (Flow::Block& block : function.blocks) {
             const Node label{local_labels.at(&block)};
@@ -596,7 +604,7 @@ private:
         Tree& body{parent->children};
         const Node label{goto_stmt->label};
         const Node label_nested_stmt{SiblingFromNephew(goto_stmt, label)};
-        const u32 label_id{label->id};
+        const uint32_t label_id{label->id};
 
         Statement* const goto_cond{goto_stmt->cond};
         Statement* const set_var{pool.Create(SetVariable{}, label_id, goto_cond, parent)};
@@ -633,7 +641,7 @@ private:
         Statement* const parent{goto_stmt->up};
         Tree& body{parent->children};
         const Node label{goto_stmt->label};
-        const u32 label_id{label->id};
+        const uint32_t label_id{label->id};
         const Node label_nested_stmt{SiblingFromNephew(goto_stmt, label)};
 
         Tree loop_body;
@@ -658,7 +666,7 @@ private:
     Node MoveOutwardIf(Node goto_stmt) {
         const Node parent{Tree::s_iterator_to(*goto_stmt->up)};
         Tree& body{parent->children};
-        const u32 label_id{goto_stmt->label->id};
+        const uint32_t label_id{goto_stmt->label->id};
         Statement* const goto_cond{goto_stmt->cond};
         Statement* const set_goto_var{pool.Create(SetVariable{}, label_id, goto_cond, &*parent)};
         body.insert(goto_stmt, *set_goto_var);
@@ -683,7 +691,7 @@ private:
     Node MoveOutwardLoop(Node goto_stmt) {
         Statement* const parent{goto_stmt->up};
         Tree& body{parent->children};
-        const u32 label_id{goto_stmt->label->id};
+        const uint32_t label_id{goto_stmt->label->id};
         Statement* const goto_cond{goto_stmt->cond};
         Statement* const set_goto_var{pool.Create(SetVariable{}, label_id, goto_cond, parent)};
         Statement* const cond{pool.Create(Variable{}, label_id, &root_stmt)};
@@ -706,7 +714,7 @@ private:
     static constexpr size_t MaxCallDepth{64};
     /// The most blocks inlining may put in the tree. Translating 65536 inlined blocks takes about
     /// 0.25 s in a release build, so this keeps one program's inlining near half a second.
-    static constexpr u64 MaxInlinedBlocks{u64{1} << 17};
+    static constexpr uint64_t MaxInlinedBlocks{uint64_t{1} << 17};
 };
 
 [[nodiscard]] Statement* TryFindForwardBlock(Statement& stmt) {
@@ -961,14 +969,23 @@ private:
         using Type = IR::AbstractSyntaxNode::Type;
         std::vector<IR::Block*> demote_blocks;
         std::vector<IR::U1> demote_conds;
-        u32 num_epilogues{};
-        u32 branch_depth{};
+        uint32_t num_epilogues{};
+        uint32_t branch_depth{};
+        // A demote in a loop stays: its condition is the one of an iteration, and a break before
+        // it can leave the loop without computing it.
+        uint32_t loop_depth{};
         for (const IR::AbstractSyntaxNode& node : syntax_list) {
             if (node.type == Type::If) {
                 ++branch_depth;
             }
             if (node.type == Type::EndIf) {
                 --branch_depth;
+            }
+            if (node.type == Type::Loop) {
+                ++loop_depth;
+            }
+            if (node.type == Type::Repeat) {
+                --loop_depth;
             }
             if (node.type != Type::Block) {
                 continue;
@@ -977,7 +994,7 @@ private:
             for (const IR::Inst& inst : node.data.block->Instructions()) {
                 const IR::Opcode op{inst.GetOpcode()};
                 if (op == IR::Opcode::DemoteToHelperInvocation && branch_depth <= 1 &&
-                    !collected_demote) {
+                    loop_depth == 0 && !collected_demote) {
                     // Only move demotes at the supported branch depth.
                     demote_blocks.push_back(node.data.block);
                     collected_demote = true;
@@ -997,8 +1014,63 @@ private:
             LOG_DEBUG(Shader, "Combining demotes requires exactly one return.");
             return;
         }
-        s64 last_iterator_offset{};
         IR::AbstractSyntaxList& asl{syntax_list};
+        const auto find_if_of{[&asl](const IR::Block* demote_block) {
+            return std::ranges::find_if(asl, [&](const IR::AbstractSyntaxNode& asn) {
+                return asn.type == Type::If && asn.data.if_node.body == demote_block;
+            });
+        }};
+        // Check every demote before moving any: stopping halfway loses the ones taken out.
+        // Without a conditional branch, all fragment invocations are demoted regardless.
+        if (std::ranges::any_of(demote_blocks, [&](const IR::Block* demote_block) {
+                return find_if_of(demote_block) == asl.end();
+            })) {
+            return;
+        }
+        // A demote moves only when it is alone in its branch: the body with the demote, empty
+        // blocks, then the end. With code beside it, moving the body would run that
+        // code on every invocation, and after the code that uses its values.
+        const auto alone_in_branch{[&](const IR::Block* demote_block) {
+            const IR::Block::InstructionList& insts{demote_block->Instructions()};
+            const auto demote_it{std::ranges::find_if_not(insts, [](const IR::Inst& inst) {
+                return inst.GetOpcode() == IR::Opcode::SetGotoVariable;
+            })};
+            if (demote_it == insts.end() ||
+                demote_it->GetOpcode() != IR::Opcode::DemoteToHelperInvocation ||
+                std::next(demote_it) != insts.end()) {
+                return false;
+            }
+            const auto if_it{find_if_of(demote_block)};
+            const auto end_it{std::find_if(std::next(if_it), asl.end(), [&](const auto& asn) {
+                return asn.type != Type::Block || (asn.data.block != demote_block &&
+                                                   !asn.data.block->Instructions().empty());
+            })};
+            return end_it != asl.end() && end_it->type == Type::EndIf &&
+                   end_it->data.end_if.merge == if_it->data.if_node.merge;
+        }};
+        std::erase_if(demote_blocks,
+                      [&](const IR::Block* demote_block) { return !alone_in_branch(demote_block); });
+        if (demote_blocks.empty()) {
+            return;
+        }
+        const auto epilogue_func{[](const IR::AbstractSyntaxNode& asn) {
+            if (asn.type != Type::Block) {
+                return false;
+            }
+            return std::ranges::any_of(asn.data.block->Instructions(), [](const IR::Inst& inst) {
+                return inst.GetOpcode() == IR::Opcode::Epilogue;
+            });
+        }};
+        // The combined demote goes before the block with the epilogue: a branch after that block
+        // would have its condition used before it is computed.
+        const auto epilogue_it{std::ranges::find_if(asl, epilogue_func)};
+        if (std::ranges::any_of(demote_blocks, [&](const IR::Block* demote_block) {
+                return std::distance(asl.begin(), find_if_of(demote_block)) >
+                       std::distance(asl.begin(), epilogue_it);
+            })) {
+            return;
+        }
+        int64_t last_iterator_offset{};
         for (const IR::Block* demote_block : demote_blocks) {
             const IR::AbstractSyntaxList::iterator start_it{asl.begin() + last_iterator_offset};
             IR::AbstractSyntaxList::iterator asl_it{std::find_if(start_it, asl.end(), [&](const IR::AbstractSyntaxNode& asn) {
@@ -1024,17 +1096,6 @@ private:
             });
             asl_it = asl.erase(asl_it);
         }
-        const auto epilogue_func{[](const IR::AbstractSyntaxNode& asn) {
-            if (asn.type != Type::Block) {
-                return false;
-            }
-            for (const IR::Inst& inst : asn.data.block->Instructions()) {
-                if (inst.GetOpcode() == IR::Opcode::Epilogue) {
-                    return true;
-                }
-            }
-            return false;
-        }};
         const IR::AbstractSyntaxList::reverse_iterator reverse_it{std::find_if(asl.rbegin(), asl.rend(), epilogue_func)};
         const IR::AbstractSyntaxList::iterator return_block_it{(reverse_it + 1).base()};
 

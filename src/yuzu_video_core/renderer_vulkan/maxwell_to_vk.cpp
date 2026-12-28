@@ -3,9 +3,9 @@
 
 #include <iterator>
 
-#include "yuzu_common/assert_format.h"
-#include "yuzu_common/common_types.h"
-#include "yuzu_common/logging/log.h"
+#include <cstdint>
+#include "module_common/assert_format.h"
+#include "module_common/log.h"
 #include "video_settings.h"
 #include "yuzu_video_core/engines/maxwell_3d.h"
 #include "yuzu_video_core/renderer_vulkan/maxwell_to_vk.h"
@@ -112,8 +112,8 @@ VkCompareOp DepthCompareFunction(Tegra::Texture::DepthCompareFunc depth_compare_
 } // namespace Sampler
 
 namespace {
-constexpr u32 Attachable = 1 << 0;
-constexpr u32 Storage = 1 << 1;
+constexpr uint32_t Attachable = 1 << 0;
+constexpr uint32_t Storage = 1 << 1;
 
 struct FormatTuple {
     VkFormat format; ///< Vulkan format
@@ -368,7 +368,7 @@ VkPrimitiveTopology PrimitiveTopology([[maybe_unused]] const Device& device,
     return {};
 }
 
-u32 VertexFormatSize(VkFormat format) noexcept {
+uint32_t VertexFormatSize(VkFormat format) noexcept {
     switch (format) {
     case VK_FORMAT_R8_UNORM:
     case VK_FORMAT_R8_SNORM:
@@ -488,7 +488,7 @@ constexpr Maxwell::VertexAttribute::Size DropLastVertexComponent(
 } // Anonymous namespace
 
 VkFormat VertexFormat(const Device& device, Maxwell::VertexAttribute::Type type,
-                      Maxwell::VertexAttribute::Size size) {
+                      Maxwell::VertexAttribute::Size size, bool bgra) {
     if (device.MustEmulateScaledFormats()) {
         if (type == Maxwell::VertexAttribute::Type::SScaled) {
             type = Maxwell::VertexAttribute::Type::SInt;
@@ -514,7 +514,7 @@ VkFormat VertexFormat(const Device& device, Maxwell::VertexAttribute::Type type,
                 return VK_FORMAT_R8G8B8_UNORM;
             case Maxwell::VertexAttribute::Size::Size_R8_G8_B8_A8:
             case Maxwell::VertexAttribute::Size::Size_X8_B8_G8_R8:
-                return VK_FORMAT_R8G8B8A8_UNORM;
+                return bgra ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
             case Maxwell::VertexAttribute::Size::Size_R16:
                 return VK_FORMAT_R16_UNORM;
             case Maxwell::VertexAttribute::Size::Size_R16_G16:
@@ -717,16 +717,17 @@ VkFormat VertexFormat(const Device& device, Maxwell::VertexAttribute::Type type,
 }
 
 VkFormat VertexFormat(const Device& device, Maxwell::VertexAttribute::Type type,
-                      Maxwell::VertexAttribute::Size size, u32 offset, u32 stride,
-                      u32 used_components) {
+                      Maxwell::VertexAttribute::Size size, uint32_t offset, uint32_t stride,
+                      uint32_t used_components, bool bgra) {
     // Attributes reading past their binding stride are invalid on portability hosts and are
     // fetched incorrectly by Metal. Drop trailing components the shader never reads until the
     // format fits; keep the original format when that is impossible.
-    const VkFormat original = VertexFormat(device, type, size);
-    if (stride == 0 || offset >= stride) {
+    const VkFormat original = VertexFormat(device, type, size, bgra);
+    // A swapped format starts with the third component: dropping the last ones is not possible
+    if (stride == 0 || offset >= stride || bgra) {
         return original;
     }
-    const u32 original_size = VertexFormatSize(original);
+    const uint32_t original_size = VertexFormatSize(original);
     if (original_size == 0 || original_size <= stride - offset) {
         return original;
     }
@@ -746,8 +747,8 @@ VkFormat VertexFormat(const Device& device, Maxwell::VertexAttribute::Type type,
         }
         reduced_size = next_size;
 
-        const VkFormat reduced = VertexFormat(device, type, reduced_size);
-        const u32 host_size = VertexFormatSize(reduced);
+        const VkFormat reduced = VertexFormat(device, type, reduced_size, false);
+        const uint32_t host_size = VertexFormatSize(reduced);
         if (host_size != 0 && host_size <= stride - offset &&
             device.IsFormatSupported(reduced, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT,
                                      FormatType::Buffer)) {

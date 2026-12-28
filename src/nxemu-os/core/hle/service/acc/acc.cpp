@@ -19,9 +19,9 @@
 #include "core/hle/service/glue/glue_manager.h"
 #include "core/hle/service/server_manager.h"
 #include <cstdint>
+#include "module_common/log.h"
 #include "yuzu_common/fs/file.h"
 #include "yuzu_common/fs/path_util.h"
-#include "yuzu_common/logging/log.h"
 #include "common/polyfill_ranges.h"
 #include "common/stb.h"
 #include "yuzu_common/string_util.h"
@@ -962,6 +962,14 @@ Result Module::Interface::InitializeApplicationInfoBase()
 void Module::Interface::GetBaasAccountManagerForApplication(HLERequestContext & ctx)
 {
     LOG_DEBUG(Service_ACC, "called");
+    IPC::ResponseBuilder rb{ctx, 2, 0, 1};
+    rb.Push(ResultSuccess);
+    rb.PushIpcInterface<IManagerForApplication>(system, profile_manager);
+}
+
+void Module::Interface::LoadOpenContext(HLERequestContext & ctx)
+{
+    LOG_WARNING(Service_ACC, "(STUBBED) called");
     IPC::ResponseBuilder rb{ctx, 2, 0, 1};
     rb.Push(ResultSuccess);
     rb.PushIpcInterface<IManagerForApplication>(system, profile_manager);

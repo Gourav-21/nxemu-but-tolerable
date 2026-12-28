@@ -9,8 +9,6 @@
 #include <thread>
 
 #include <fmt/format.h>
-#include "yuzu_common/assert_format.h"
-#include "yuzu_common/logging/log.h"
 #include "common/scope_exit.h"
 #include <cstdint>
 #include "core/core.h"
@@ -19,6 +17,8 @@
 #include "core/hle/service/nvdrv/core/syncpoint_manager.h"
 #include "core/hle/service/nvdrv/devices/ioctl_serialization.h"
 #include "core/hle/service/nvdrv/devices/nvhost_ctrl.h"
+#include "module_common/assert_format.h"
+#include "module_common/log.h"
 
 namespace Service::Nvidia::Devices {
 
@@ -186,6 +186,8 @@ NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_a
     bool must_unmark_fail = !is_allocation;
     SCOPE_EXIT {
         if (must_unmark_fail) {
+            // The lock taken below is released before this runs
+            auto lock = NvEventsLock();
             events[event_id].fails = 0;
         }
     };
@@ -370,6 +372,10 @@ NvResult nvhost_ctrl::IocCtrlClearEventWait(IocCtrlEventClearParams& params) {
     auto lock = NvEventsLock();
 
     auto& event = events[event_id];
+    if (!event.registered) {
+        // No KEvent to clear
+        return NvResult::BadParameter;
+    }
     const EventState previous =
         event.status.exchange(EventState::Cancelling, std::memory_order_acq_rel);
     // Deregister whatever the state was: a callback that already moved the event to Signalling

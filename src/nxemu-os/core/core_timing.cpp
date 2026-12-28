@@ -24,7 +24,7 @@
 
 #include "core/core_timing.h"
 #include "core/hardware_properties.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 
 namespace Core::Timing {
 
@@ -383,6 +383,9 @@ std::optional<int64_t> CoreTiming::Advance() {
                                                      next_schedule_time, evt.type_ptr,
                                                      evt.handle});
             }
+        } else {
+            // Its owner is gone: left at the top of the queue, this loop would never end.
+            event_queue.pop();
         }
 
         global_timer = GetGlobalTimeNs().count();

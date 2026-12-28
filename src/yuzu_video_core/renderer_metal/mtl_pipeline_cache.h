@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <array>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <cstring>
@@ -15,22 +16,22 @@
 
 #include <pthread.h>
 
+#include "common/unique_function.h"
 #include "yuzu_common/common_funcs.h"
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 #include "yuzu_common/thread_worker.h"
-#include "yuzu_shader_recompiler/frontend/ir/basic_block.h"
 #include "yuzu_video_core/ir/compute_command.h"
-#include "yuzu_shader_recompiler/frontend/maxwell/control_flow.h"
 #include "yuzu_shader_recompiler/frontend/maxwell/translate_program.h"
 #include "yuzu_shader_recompiler/host_translate_info.h"
-#include "yuzu_shader_recompiler/object_pool.h"
 #include "yuzu_shader_recompiler/profile.h"
 #include "yuzu_video_core/metal_common/metal_wrapper.h"
+#include "yuzu_video_core/cbuf_size_dependencies.h"
+#include "yuzu_video_core/completed_keys.h"
 #include "yuzu_video_core/renderer_metal/fixed_pipeline_state.h"
 #include "yuzu_video_core/renderer_metal/mtl_compute_pipeline.h"
 #include "yuzu_video_core/renderer_metal/mtl_graphics_pipeline.h"
-#include "yuzu_video_core/renderer_vulkan/cbuf_size_dependencies.h"
 #include "yuzu_video_core/shader_cache.h"
+#include "yuzu_video_core/stage_translation.h"
 
 namespace VideoCore {
 class ShaderNotify;
@@ -50,15 +51,15 @@ class Scheduler;
 /// same way. With padding two equal keys can hash differently.
 #pragma pack(push, 1)
 struct GraphicsPipelineCacheKey {
-    std::array<u64, 6> unique_hashes{};
+    std::array<uint64_t, 6> unique_hashes{};
     FixedPipelineState state{};
     /// Constant buffer reads an HLE macro turns into draw parameters, one bit per
     /// HLEReplacementAttributeType. The shader is compiled differently with them.
-    u32 hle_replacements{};
+    uint32_t hle_replacements{};
     /// Bound cbuf byte sizes for banks queried by TexturePass (0 for non-dependent banks).
-    std::array<std::array<u32, 18>, 5> cbuf_sizes{};
+    std::array<std::array<uint32_t, 18>, 5> cbuf_sizes{};
     /// Guest texture/sampler pool limits when a stage queries ReadTexturePoolInfo().
-    std::array<u32, 2> texture_pool{};
+    std::array<uint32_t, 2> texture_pool{};
 
     /// Bytewise: the key is packed, and memberwise comparison of the nested
     /// state showed up per draw.
@@ -77,11 +78,11 @@ static_assert(std::has_unique_object_representations_v<GraphicsPipelineCacheKey>
 /// read from the disk cache straight into the struct.
 #pragma pack(push, 1)
 struct ComputePipelineCacheKey {
-    u64 unique_hash{};
-    u32 shared_memory_size{};
-    std::array<u32, 3> workgroup_size{};
-    std::array<u32, 8> cbuf_sizes{};
-    u32 texture_table_size{};
+    uint64_t unique_hash{};
+    uint32_t shared_memory_size{};
+    std::array<uint32_t, 3> workgroup_size{};
+    std::array<uint32_t, 8> cbuf_sizes{};
+    uint32_t texture_table_size{};
 
     [[nodiscard]] bool operator==(const ComputePipelineCacheKey&) const noexcept = default;
 
@@ -143,10 +144,6 @@ public:
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipeline(CanSkipDrawFn can_skip_fn = nullptr,
                                                             void* can_skip_ctx = nullptr);
 
-    /// Waits for the pipeline of the current draw when CurrentGraphicsPipeline skipped it
-    /// only because its build had not finished. Returns null otherwise.
-    [[nodiscard]] GraphicsPipeline* WaitForCurrentGraphicsPipeline();
-
     /// True when the last CurrentGraphicsPipeline skipped a pipeline whose build had not
     /// finished yet.
     [[nodiscard]] bool SkippedUnfinished() const noexcept {
@@ -162,14 +159,10 @@ public:
     /// Returns the pipeline for the current compute state, or null.
     [[nodiscard]] ComputePipeline* CurrentComputePipeline(const VideoCommon::IR::ComputeCommand& command);
 
-    void LoadDiskResources(u64 title_id, std::stop_token stop_loading,
+    void LoadDiskResources(uint64_t title_id, std::stop_token stop_loading,
                            const VideoCore::DiskResourceLoadCallback& callback,
                            std::string_view content_identity, std::string_view game_path,
                            std::string_view game_context, VideoCore::ShaderImportRequest* import);
-
-    [[nodiscard]] bool NeedsGuestRegisters() const noexcept {
-        return recording_enabled;
-    }
 
     void EndFrame() noexcept;
 
@@ -191,17 +184,7 @@ public:
 
 private:
     /// Arena pools for one translation. Released between pipelines.
-    struct ShaderPools {
-        void ReleaseContents() {
-            flow_block.ReleaseContents();
-            block.ReleaseContents();
-            inst.ReleaseContents();
-        }
-
-        Shader::ObjectPool<Shader::IR::Inst> inst{8192};
-        Shader::ObjectPool<Shader::IR::Block> block{32};
-        Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_block{32};
-    };
+    using ShaderPools = VideoCommon::ShaderPools;
 
     /// Full off-thread graphics translation + compilation job (IR -> SPIR-V -> MSL -> PSO).
     struct PendingGraphicsPipeline {
@@ -220,7 +203,7 @@ private:
     [[nodiscard]] bool CanSkipCurrentDraw() const noexcept;
     [[nodiscard]] bool CanReuseLastLookup(
         Tegra::Engines::Maxwell3D::Regs::PrimitiveTopology topology,
-        u32 hle_replacements) const noexcept;
+        uint32_t hle_replacements) const noexcept;
     [[nodiscard]] bool QueueGraphicsPipeline(const GraphicsPipelineCacheKey& key,
                                              std::string portable_key);
     void DrainCompletedGraphicsPipelines();
@@ -231,13 +214,11 @@ private:
                                    GraphicsEnvironments& environments,
                                    std::string portable_key = {},
                                    std::shared_ptr<std::string> portable_id = {});
-    [[nodiscard]] std::string CapturePortableGraphicsKey(
-        const GraphicsPipelineCacheKey& key,
-        Tegra::Engines::Maxwell3D::Regs::PrimitiveTopology topology) const;
+    [[nodiscard]] std::string CapturePortableGraphicsKey(const GraphicsPipelineCacheKey& key) const;
     void AssociatePortableRecord(const std::string& record_id);
     void AliasPortableRecord(std::shared_ptr<std::string> source_id, std::string new_key);
     void ImportProfile(const std::filesystem::path& store, const std::filesystem::path& base_dir,
-                       u64 title_id, std::string_view content_identity, std::string_view game_path,
+                       uint64_t title_id, std::string_view content_identity, std::string_view game_path,
                        std::string_view game_context, std::stop_token stop_loading,
                        const VideoCore::DiskResourceLoadCallback& callback,
                        VideoCore::ShaderImportRequest& request);
@@ -247,6 +228,17 @@ private:
                                         const VideoCommon::ShaderInfo& shader);
     struct ImportedPipelines;
     std::unique_ptr<ImportedPipelines> imported_pipelines;
+
+    /// Adds a built pipeline to the caches. The loader runs it under its lock, before the game
+    /// starts; afterwards only the GPU thread may.
+    using Publish = Common::UniqueFunction<void>;
+    /// Builds one stored pipeline on a worker. Its result is empty when there is nothing to add.
+    using StoredBuild = Common::UniqueFunction<Publish>;
+    struct BackgroundWarmup;
+    std::unique_ptr<BackgroundWarmup> background_warmup;
+    void StartBackgroundWarmup(std::deque<StoredBuild> builds);
+    void QueueBackgroundBuild();
+    void PublishBackgroundBuilds();
     std::filesystem::path portable_cache_filename;
     std::string capture_context;
     bool recording_enabled{false};
@@ -262,7 +254,6 @@ private:
     void ObserveGraphicsEnvironments(const GraphicsPipelineCacheKey& key,
                                      const GraphicsEnvironments& environments,
                                      const GraphicsPipeline* pipeline);
-    [[nodiscard]] bool HasUnknownDependencies(const GraphicsPipelineCacheKey& key) const;
     [[nodiscard]] static GraphicsPipelineCacheKey WithoutUnknownDependencies(
         GraphicsPipelineCacheKey key);
 
@@ -300,7 +291,6 @@ private:
     /// check it per draw and the setting must not change mid-session.
     const bool use_asynchronous_shaders;
     mutable bool skipped_unfinished{false};
-    bool wait_for_current_draw{false};
     size_t live_background_workers{1};
 
     // Version stamped into the shader cache file. MUST be bumped whenever the
@@ -331,7 +321,7 @@ private:
     /// Byte size of the on-disk graphics key. A literal on purpose, see the
     /// static_assert below.
     static constexpr size_t GRAPHICS_KEY_SIZE = 1188;
-    static constexpr u32 CACHE_VERSION = 11;
+    static constexpr uint32_t CACHE_VERSION = 11;
 
     /// Tripwire for the above, and it's a LITERAL on purpose. It used to be
     /// `48 + sizeof(FixedPipelineState)`, which is tautological, it tracked the
@@ -356,8 +346,8 @@ private:
     FixedPipelineState graphics_state{};
 
     GraphicsPipelineCacheKey graphics_key{};
-    Vulkan::CbufSizeDependencies cbuf_size_dependencies;
-    Vulkan::GraphicsCbufSizeState<5, 18> graphics_cbuf_size_state;
+    VideoCommon::CbufSizeDependencies cbuf_size_dependencies;
+    VideoCommon::GraphicsCbufSizeState<5, 18> graphics_cbuf_size_state;
 
     ComputePipelineCacheKey compute_key{};
 
@@ -374,16 +364,16 @@ private:
     const void* last_graphics_entry{};
     /// Bumped by SetGraphicsState. A lookup made at the current generation, with the
     /// same stages, answers the next one without comparing keys.
-    u64 graphics_state_generation{1};
-    u64 looked_up_generation{};
+    uint64_t graphics_state_generation{1};
+    uint64_t looked_up_generation{};
 
     // Fast-path state: skip RefreshStages and cbuf-size/key checks when no pipeline
     // register, shader, topology, channel, or cbuf-size dependency changed since last draw.
     GraphicsPipeline* fast_lookup_pipeline{};
     const void* fast_lookup_engine{};
     Tegra::Engines::Maxwell3D::Regs::PrimitiveTopology fast_lookup_topology{};
-    u32 fast_lookup_hle_replacements{};
-    u64 fast_lookup_revision{};
+    uint32_t fast_lookup_hle_replacements{};
+    uint64_t fast_lookup_revision{};
 
     std::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>>
         graphics_cache;
@@ -393,16 +383,14 @@ private:
         pending_unknown_sizes;
     struct StageTranslationCache;
     std::unique_ptr<StageTranslationCache> stage_cache;
-    std::mutex completed_graphics_mutex;
-    std::vector<GraphicsPipelineCacheKey> completed_graphics;
-    std::atomic<bool> has_completed_graphics{false};
+    VideoCommon::CompletedKeys<GraphicsPipelineCacheKey> completed_graphics;
     VideoCommon::GraphicsEnvironment::SnapshotCache snapshot_cache;
 
     std::unordered_map<ComputePipelineCacheKey, std::unique_ptr<ComputePipeline>> compute_cache;
     /// How many times we retried a kernel that failed to build. See
     /// CurrentComputePipeline, a build can fail just because the guest hasn't
     /// written the code yet and a later dispatch gets it right.
-    std::unordered_map<ComputePipelineCacheKey, u32> compute_failures;
+    std::unordered_map<ComputePipelineCacheKey, uint32_t> compute_failures;
 
     DepthStencilCache depth_stencil_cache;
 
@@ -419,8 +407,8 @@ private:
     /// Flushes dirty Metal 4 archive(s) periodically once the worker pool goes idle.
     void MaybeFlushMetal4Archive(bool graphics_added, bool compute_added);
     /// Serialization-thread only, so these need no synchronisation.
-    u32 graphics_pipelines_since_archive_flush{};
-    u32 compute_pipelines_since_archive_flush{};
+    uint32_t graphics_pipelines_since_archive_flush{};
+    uint32_t compute_pipelines_since_archive_flush{};
     std::chrono::steady_clock::time_point last_archive_flush{};
     /// Declared after serialization_thread so its destructor flushes before the worker exits.
     std::unique_ptr<Vulkan::GuestPipelineRecorder> guest_recipe_recorder;

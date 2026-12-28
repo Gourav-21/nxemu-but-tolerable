@@ -7,8 +7,8 @@
 
 #include "common/scope_exit.h"
 #include <cstdint>
+#include "module_common/log.h"
 #include "yuzu_common/common_funcs.h"
-#include "yuzu_common/logging/log.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_address_space_info.h"
 #include "core/hle/kernel/k_page_table_base.h"
@@ -596,7 +596,7 @@ void KPageTableBase::Finalize() {
                                   m_mapped_ipc_server_memory);
     }
 
-    // Close the backing page table, as the destructor is not called for guest objects.
+    // Close the backing page table.
     m_impl.reset();
 }
 

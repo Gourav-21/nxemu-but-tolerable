@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "../fast_copy/fixture.h"
 #include "nxemu-video/video_settings.h"
+#include "yuzu_video_core/address_types.h"
 #include "yuzu_video_core/memory_manager.h"
 #include <algorithm>
 #include <chrono>
@@ -20,8 +21,8 @@ void Check(bool ok, const char *what) {
 constexpr size_t Page = 4096, Count = 64;
 constexpr DAddr Base = 0x100000;
 struct NullableMemory : TestMemory {
-    u64 null_address = ~u64{};
-    u8 *GetPointerSilent(u64 address) override {
+    uint64_t null_address = ~uint64_t{};
+    uint8_t *GetPointerSilent(uint64_t address) override {
         return address == null_address ? nullptr : TestMemory::GetPointerSilent(address);
     }
 };
@@ -35,7 +36,7 @@ struct Fixture {
         device.BindInterface(&rasterizer);
         oracle.fill(-1);
         for (size_t i = 0; i < 128; ++i)
-            std::fill_n(memory.bytes.data() + i * Page, Page, u8(i + 1));
+            std::fill_n(memory.bytes.data() + i * Page, Page, uint8_t(i + 1));
     }
     void Map(size_t first, size_t n, size_t physical, bool track) {
         device.Map(Base + first * Page, physical * Page, n * Page, asid, track);
@@ -52,11 +53,11 @@ struct Fixture {
                 Check(oracle[p] >= 0 && oracle[p] == oracle[first] + int(p - first),
                       "GetSpan falsely accepts a hole/discontinuity");
         }
-        std::vector<u8> out(bytes, 0xff);
+        std::vector<uint8_t> out(bytes, 0xff);
         device.ReadBlockUnsafe(Base + first * Page + offset, out.data(), bytes);
         for (size_t i = 0; i < bytes; ++i) {
             size_t p = first + (i + offset) / Page;
-            u8 expected = oracle[p] < 0 ? 0 : u8(oracle[p] + 1);
+            uint8_t expected = oracle[p] < 0 ? 0 : uint8_t(oracle[p] + 1);
             Check(out[i] == expected, "read crosses stale run/hole/remap");
         }
     }
@@ -74,7 +75,7 @@ void TestGpuBlockComparison() {
     gpu.Map(Small + 2 * Page, Base + 7 * Page, Page, Tegra::PTEKind::INVALID, false);
     gpu.Map(Big, Base, 16 * Page);
     const auto compare = [&](GPUVAddr start, size_t count) {
-        std::vector<u8> expected(count);
+        std::vector<uint8_t> expected(count);
         gpu.ReadBlockUnsafe(start, expected.data(), count);
         Check(gpu.MatchesBlockUnsafe(start, expected), "GPU comparison differs from unsafe read");
         for (const size_t index : {size_t{0}, count / 2, count - 1}) {
@@ -137,7 +138,7 @@ void Tests() {
     f.Verify(0, Count * Page);
     // Compare writes against a page-by-page oracle, including untouched backing
     // behind holes.
-    std::vector<u8> expected(f.memory.bytes.data(), f.memory.bytes.data() + 128 * Page),
+    std::vector<uint8_t> expected(f.memory.bytes.data(), f.memory.bytes.data() + 128 * Page),
         input(Count * Page, 0xa5);
     for (size_t page = 0; page < Count; ++page)
         if (f.oracle[page] >= 0)
@@ -168,14 +169,14 @@ void LargeTests() {
     const auto &const_device = f.device;
     Check(const_device.GetSpan(Base, pages * Page) == f.memory.bytes.data(),
           "const span lost heap continuity");
-    std::vector<u8> output(pages * Page);
+    std::vector<uint8_t> output(pages * Page);
     for (size_t hole : {0u, 63u, 64u, 4095u, 4096u, 8191u, 8192u, 16383u}) {
         f.device.Unmap(Base + hole * Page, Page);
         Check(f.device.GetSpan(Base, pages * Page) == nullptr, "large span crosses hole");
         Check(const_device.GetSpan(Base, pages * Page) == nullptr, "const span crosses hole");
         f.device.ReadBlockUnsafe(Base, output.data(), output.size());
         Check(std::all_of(output.begin() + hole * Page, output.begin() + (hole + 1) * Page,
-                          [](u8 value) { return value == 0; }),
+                          [](uint8_t value) { return value == 0; }),
               "hole not zero filled");
         if (hole)
             Check(output[hole * Page - 1] == 0x5c, "mapped prefix lost");
@@ -220,11 +221,11 @@ void LargeTests() {
         f.device.Map(address, 0, Page, f.asid, false);
         Check(f.device.GetSpan(0, address + Page) == nullptr,
               "sparse mapping filled a virtual hole");
-        std::array<u8, 3 * Page> sparse{};
+        std::array<uint8_t, 3 * Page> sparse{};
         f.device.ReadBlockUnsafe(address - 2 * Page, sparse.data(), sparse.size());
-        Check(std::all_of(sparse.begin(), sparse.begin() + 2 * Page, [](u8 v) { return v == 0; }),
+        Check(std::all_of(sparse.begin(), sparse.begin() + 2 * Page, [](uint8_t v) { return v == 0; }),
               "sparse hole read");
-        Check(std::all_of(sparse.begin() + 2 * Page, sparse.end(), [](u8 v) { return v == 0x5c; }),
+        Check(std::all_of(sparse.begin() + 2 * Page, sparse.end(), [](uint8_t v) { return v == 0x5c; }),
               "sparse mapped read");
         f.device.Unmap(address, Page);
     }
@@ -241,7 +242,7 @@ void LargeTests() {
 void Benchmark(bool track) {
     LargeFixture f;
     std::fill_n(f.memory.bytes.data(), 16384 * Page, 0x5c);
-    std::vector<u8> output(16384 * Page);
+    std::vector<uint8_t> output(16384 * Page);
     using Clock = std::chrono::steady_clock;
     auto elapsed = [](auto start) {
         return std::chrono::duration<double, std::micro>(Clock::now() - start).count();
@@ -280,6 +281,48 @@ void Benchmark(bool track) {
         }
     }
 }
+// A range freed and mapped again every frame keeps its device addresses.
+void RecycleTests() {
+    NullableMemory memory;
+    Tegra::MaxwellDeviceMemoryManager device{memory};
+    constexpr size_t Size = 0x180000;
+    DAddr previous = device.Allocate(Size);
+    const DAddr lowest = previous;
+    DAddr highest = previous;
+    for (int frame = 0; frame < 1000; ++frame) {
+        // The next frame's range can come before the free
+        const DAddr next = device.Allocate(Size);
+        Check(next != 0 && next != previous, "a range in use was allocated again");
+        device.Free(previous, Size);
+        previous = next;
+        highest = std::max(highest, next);
+    }
+    Check(highest - lowest <= 2 * Size, "ranges mapped again every frame climb");
+    const DAddr other = device.Allocate(0x20000);
+    Check(other + 0x20000 <= lowest || other >= highest + Size, "ranges overlap");
+    device.Free(previous, Size);
+    Check(device.Allocate(Size) == previous, "a freed range was not reused");
+
+    // Fixed ranges and a full space get the freed blocks back
+    device.Free(previous, Size);
+    device.AllocateFixed(previous, Size);
+    Check(device.Allocate(Size) != previous, "a fixed range was allocated again");
+    constexpr size_t Block = size_t{256} << 20;
+    std::vector<DAddr> blocks;
+    while (const DAddr block = device.Allocate(Block)) {
+        blocks.push_back(block);
+    }
+    std::ranges::sort(blocks);
+    Check(std::ranges::adjacent_find(blocks, [](DAddr a, DAddr b) { return b - a < Block; }) ==
+              blocks.end(),
+          "blocks overlap");
+    const auto next_to = std::ranges::adjacent_find(
+        blocks, [](DAddr a, DAddr b) { return b - a == Block; });
+    Check(next_to != blocks.end(), "no blocks side by side");
+    device.Free(next_to[0], Block);
+    device.Free(next_to[1], Block);
+    Check(device.Allocate(2 * Block) == next_to[0], "freed blocks were kept in a full space");
+}
 int main(int argc, char **argv) {
     try {
         if (argc > 1 && std::string_view(argv[1]) == "--benchmark")
@@ -291,6 +334,7 @@ int main(int argc, char **argv) {
         else {
             Tests();
             LargeTests();
+            RecycleTests();
         }
         return 0;
     } catch (const std::exception &e) {

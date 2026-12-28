@@ -9,12 +9,12 @@
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/am/service/storage.h"
 #include "core/hle/service/filesystem/filesystem.h"
+#include "module_common/assert_format.h"
+#include "module_common/log.h"
 #include "yuzu_common/fs/file.h"
 #include "yuzu_common/fs/fs.h"
 #include "yuzu_common/fs/path_util.h"
-#include "yuzu_common/logging/log.h"
 #include "yuzu_common/string_util.h"
-#include "yuzu_common/assert_format.h"
 
 namespace Service::AM::Frontend
 {
@@ -26,7 +26,7 @@ template <typename T>
 void ParseRawValue(T & value, const std::vector<uint8_t> & data)
 {
     static_assert(std::is_trivially_copyable_v<T>, "It's undefined behavior to use memcpy with non-trivially copyable objects");
-    std::memcpy(&value, data.data(), data.size());
+    ReadArgument(value, data);
 }
 
 template <typename T>
@@ -76,9 +76,9 @@ std::string ResolveURL(const std::string & url)
 
 WebArgInputTLVMap ReadWebArgs(const std::vector<uint8_t> & web_arg, WebArgHeader & web_arg_header)
 {
-    std::memcpy(&web_arg_header, web_arg.data(), sizeof(WebArgHeader));
+    ReadArgument(web_arg_header, web_arg);
 
-    if (web_arg.size() == sizeof(WebArgHeader))
+    if (web_arg.size() <= sizeof(WebArgHeader))
     {
         return {};
     }

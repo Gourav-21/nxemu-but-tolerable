@@ -5,7 +5,7 @@
 #include <cstring>
 #include <type_traits>
 
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 #include "yuzu_video_core/control/channel_state.h"
 #include "yuzu_video_core/dma_pusher.h"
 #include "yuzu_video_core/engines/draw_manager.h"
@@ -18,6 +18,7 @@
 #include "yuzu_video_core/host1x/syncpoint_manager.h"
 #include "yuzu_video_core/macro/macro.h"
 #include "yuzu_video_core/ir/maxwell_frontend.h"
+#include "yuzu_video_core/ir/maxwell_lowering.h"
 
 namespace VideoCapture {
 
@@ -96,22 +97,20 @@ void StateAccess::SaveChannel(Tegra::Control::ChannelState& channel, std::vector
     Writer w{out};
     w.Value(ChannelStateVersion);
 
-    // Maxwell 3D. Sync IR-only registers from decode into regs before saving so captures
-    // always hold complete register state even when StreamRegs elision is active.
+    // Maxwell 3D: the registers are the ones of the decode side, which is idle here
     Tegra::Engines::Maxwell3D& m3d = *channel.maxwell_3d;
-    m3d.SyncIrOnlyRegs();
-    w.Block(m3d.regs);
+    w.Block(m3d.front_regs);
     w.Block(m3d.shadow_state);
     w.Block(m3d.state);
     w.Block(m3d.macro_positions);
     w.Value(static_cast<uint8_t>(m3d.execute_on ? 1 : 0));
-    const std::unordered_map<u32, std::vector<u32>>& macro_code =
+    const std::unordered_map<uint32_t, std::vector<uint32_t>>& macro_code =
         m3d.macro_engine->uploaded_macro_code;
     w.Value(static_cast<uint32_t>(macro_code.size()));
     for (const auto& [method, code] : macro_code) {
         w.Value(method);
         w.Value(static_cast<uint32_t>(code.size()));
-        w.Raw(code.data(), code.size() * sizeof(u32));
+        w.Raw(code.data(), code.size() * sizeof(uint32_t));
     }
 
     w.Block(channel.fermi_2d->regs);
@@ -155,22 +154,22 @@ bool StateAccess::LoadChannel(Tegra::Control::ChannelState& channel,
         }
         m3d.macro_engine->ClearCode(method);
         for (uint32_t j = 0; j < size; ++j) {
-            u32 word;
+            uint32_t word;
             if (!r.Value(word)) {
                 return false;
             }
             m3d.macro_engine->AddCode(method, word);
         }
     }
-    // Decode side: same registers, no stale register, constant buffers as bound
     m3d.front_regs = m3d.regs;
-    m3d.stale_regs = {};
-    m3d.stale_count = 0;
     // Both IR sides start again from the restored registers
     m3d.ir_dirty = VideoCommon::IR::AllUses;
-    m3d.ir_draw_queued = false;
     m3d.ir_decode->Reset();
-    m3d.draw_manager->IrFrontend().Reset();
+    m3d.IrFrontend().Reset();
+    m3d.front_feedback = {};
+    m3d.feedback = {};
+    m3d.predicate = VideoCommon::IR::LowerPredicate(m3d.front_regs);
+    m3d.upload_regs = m3d.front_regs.upload;
     for (size_t stage = 0; stage < m3d.front_uniforms.size(); ++stage) {
         for (size_t index = 0; index < m3d.front_uniforms[stage].size(); ++index) {
             const Tegra::Engines::ConstBufferInfo& buffer =
@@ -183,7 +182,7 @@ bool StateAccess::LoadChannel(Tegra::Control::ChannelState& channel,
     // Everything changed for the rasterizer
     m3d.dirty.flags.set();
     m3d.dirty.pipeline_key_changed = true;
-    m3d.dirty.InvalidateShaderProfile();
+    m3d.dirty.recipe_changes = ~VideoCommon::IR::GroupMask{};
     m3d.InvalidateBindingSignals();
 
     r.Block(channel.fermi_2d->regs);
@@ -203,10 +202,10 @@ bool StateAccess::LoadChannel(Tegra::Control::ChannelState& channel,
         LOG_ERROR(Render, "GPU capture: channel state of another build (register block sizes)");
         return false;
     }
-    for (u32 subchannel = 0; subchannel < bound.size(); ++subchannel) {
-        if (static_cast<u32>(bound[subchannel]) != 0) {
+    for (uint32_t subchannel = 0; subchannel < bound.size(); ++subchannel) {
+        if (static_cast<uint32_t>(bound[subchannel]) != 0) {
             puller.ProcessBindMethod(Tegra::Engines::Puller::MethodCall{
-                0, static_cast<u32>(bound[subchannel]), subchannel});
+                0, static_cast<uint32_t>(bound[subchannel]), subchannel});
         }
     }
     return true;
@@ -217,13 +216,13 @@ void StateAccess::SaveSyncpoints(const Tegra::Host1x::SyncpointManager& syncpoin
     Writer w{out};
     const uint32_t count = static_cast<uint32_t>(syncpoints.syncpoints_guest.size());
     w.Value(count);
-    for (const std::atomic<u32>& value : syncpoints.syncpoints_guest) {
+    for (const std::atomic<uint32_t>& value : syncpoints.syncpoints_guest) {
         w.Value(value.load(std::memory_order_acquire));
     }
-    for (const std::atomic<u32>& value : syncpoints.syncpoints_host) {
+    for (const std::atomic<uint32_t>& value : syncpoints.syncpoints_host) {
         w.Value(value.load(std::memory_order_acquire));
     }
-    for (const std::atomic<u32>& value : syncpoints.syncpoints_completed) {
+    for (const std::atomic<uint32_t>& value : syncpoints.syncpoints_completed) {
         w.Value(value.load(std::memory_order_acquire));
     }
 }
@@ -235,23 +234,23 @@ bool StateAccess::LoadSyncpoints(Tegra::Host1x::SyncpointManager& syncpoints,
     if (!r.Value(count) || count != syncpoints.syncpoints_guest.size()) {
         return false;
     }
-    const size_t legacy_size = sizeof(u32) * (1 + 2 * count);
-    if (data.size() != legacy_size && data.size() != legacy_size + sizeof(u32) * count) {
+    const size_t legacy_size = sizeof(uint32_t) * (1 + 2 * count);
+    if (data.size() != legacy_size && data.size() != legacy_size + sizeof(uint32_t) * count) {
         return false;
     }
-    for (std::atomic<u32>& value : syncpoints.syncpoints_guest) {
-        u32 v = 0;
+    for (std::atomic<uint32_t>& value : syncpoints.syncpoints_guest) {
+        uint32_t v = 0;
         r.Value(v);
         value.store(v, std::memory_order_release);
     }
-    for (std::atomic<u32>& value : syncpoints.syncpoints_host) {
-        u32 v = 0;
+    for (std::atomic<uint32_t>& value : syncpoints.syncpoints_host) {
+        uint32_t v = 0;
         r.Value(v);
         value.store(v, std::memory_order_release);
     }
     for (size_t i = 0; i < count; ++i) {
         // Older captures only carried the host counter at this drained boundary.
-        u32 v = syncpoints.syncpoints_host[i].load(std::memory_order_relaxed);
+        uint32_t v = syncpoints.syncpoints_host[i].load(std::memory_order_relaxed);
         if (data.size() != legacy_size) {
             r.Value(v);
         }

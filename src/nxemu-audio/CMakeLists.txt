@@ -59,7 +59,7 @@ target_compile_definitions(nxemu-audio PRIVATE
 target_link_libraries(nxemu-audio PRIVATE
     common
     yuzu_common
-    yuzu_module_setup
+    module_common
     fmt::fmt
     Opus::opus
     cubeb
@@ -91,3 +91,4 @@ endif()
 set_property(TARGET nxemu-audio PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 nxemu_set_module_output(nxemu-audio audio)
+nxemu_check_format(nxemu-audio)

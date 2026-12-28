@@ -16,20 +16,20 @@ void assert_fail_impl(const char * file, uint32_t line, const char * function, c
 #define ASSERT_NO_INLINE __attribute__((noinline))
 #endif
 
-// A message with format arguments needs yuzu_common/assert_format.h.
-#define ASSERT_MSG(_a_, ...)                                                       \
-    ([&, assert_function_ = __func__]() ASSERT_NO_INLINE {                         \
-        if (!(_a_)) [[unlikely]]                                                   \
-        {                                                                          \
-            assert_fail_impl(__FILE__, __LINE__, assert_function_, __VA_ARGS__);   \
-        }                                                                          \
+// A message with format arguments needs module_common/assert_format.h.
+#define ASSERT_MSG(_a_, ...)                                                     \
+    ([&, assert_function_ = __func__]() ASSERT_NO_INLINE {                       \
+        if (!(_a_)) [[unlikely]]                                                 \
+        {                                                                        \
+            assert_fail_impl(__FILE__, __LINE__, assert_function_, __VA_ARGS__); \
+        }                                                                        \
     }())
 
 #define ASSERT(_a_) ASSERT_MSG(_a_, #_a_)
 
-#define UNREACHABLE_MSG(...)                                     \
-    do                                                           \
-    {                                                            \
+#define UNREACHABLE_MSG(...)                                         \
+    do                                                               \
+    {                                                                \
         unreachable_impl(__FILE__, __LINE__, __func__, __VA_ARGS__); \
     } while (0)
 

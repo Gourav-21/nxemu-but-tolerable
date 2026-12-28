@@ -7,8 +7,8 @@
 #include <stdexcept>
 
 #include "frontend/graphics_context.h"
+#include "module_common/log.h"
 #include "video_settings.h"
-#include "yuzu_common/logging/log.h"
 #include "yuzu_video_core/host1x/gpu_device_memory_manager.h"
 #include "yuzu_video_core/host1x/host1x.h"
 #include "yuzu_video_core/renderer_base.h"
@@ -57,7 +57,7 @@ std::unique_ptr<VideoCore::RendererBase> CreateRenderer(Tegra::Host1x::Host1x & 
         {
             throw std::runtime_error{"No Vulkan display"};
         }
-        if (Metal::IsMetal4Supported(static_cast<u32>(videoSettings.vulkan_device)))
+        if (Metal::IsMetal4Supported(static_cast<uint32_t>(videoSettings.vulkan_device)))
         {
             return std::make_unique<Metal::RendererMetal>(emu_window, device_memory, gpu, *display);
         }

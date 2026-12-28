@@ -4,11 +4,11 @@
 #include <stdexcept>
 
 #include <nxemu-module-spec/base.h>
+#include "module_common/log.h"
 #include "nxemu-os/os_settings_identifiers.h"
 #include "video_settings.h"
-#include "yuzu_common/logging/log.h"
 #include "common/thread.h"
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 #include "yuzu_video_core/metal_common/metal_device.h"
 #include "yuzu_video_core/renderer_metal/mtl_display_bridge.h"
 #include "yuzu_video_core/renderer_metal/mtl_scheduler.h"
@@ -117,7 +117,6 @@ DisplayBridge::~DisplayBridge() {
     void(vk_device.GetLogical().WaitIdle());
     for (Slot& slot : slots) {
         if (slot.texture != nullptr) {
-            device.RemoveResidentAllocation(slot.srgb_view.get());
             device.RemoveResidentAllocation(slot.texture);
         }
     }
@@ -164,12 +163,12 @@ const DisplayBridge::Slot& DisplayBridge::SlotOf(const Vulkan::Frame* frame) con
 }
 
 MTL::Texture* DisplayBridge::Texture(const Vulkan::Frame* frame) const {
-    return SlotOf(frame).srgb_view.get();
+    return SlotOf(frame).texture;
 }
 
-Vulkan::Frame* DisplayBridge::AcquireFrame(u32 width, u32 height) {
+Vulkan::Frame* DisplayBridge::AcquireFrame(uint32_t width, uint32_t height) {
     Vulkan::Frame* frame = nullptr;
-    u64 metal_tick = 0;
+    uint64_t metal_tick = 0;
     {
         std::unique_lock lock{state_mutex};
         state_cv.wait(lock, [this] {
@@ -194,15 +193,13 @@ Vulkan::Frame* DisplayBridge::AcquireFrame(u32 width, u32 height) {
     return frame;
 }
 
-void DisplayBridge::Recreate(Slot& slot, u32 width, u32 height) {
+void DisplayBridge::Recreate(Slot& slot, uint32_t width, uint32_t height) {
     Vulkan::Frame& frame = slot.frame;
     const Vulkan::Device& vk_device = display.GetDevice();
     const vk::Device& logical = vk_device.GetLogical();
     if (slot.texture != nullptr) {
         // Metal may still draw into the old texture.
-        device.RemoveResidentAllocation(slot.srgb_view.get());
         device.RemoveResidentAllocation(slot.texture);
-        slot.srgb_view = {};
         slot.texture = nullptr;
     }
     frame.composite_set = VK_NULL_HANDLE;
@@ -222,8 +219,7 @@ void DisplayBridge::Recreate(Slot& slot, u32 width, u32 height) {
         {
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .pNext = &export_info,
-            // For the sRGB view the Metal renderer draws through.
-            .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,
+            .flags = 0,
             .imageType = VK_IMAGE_TYPE_2D,
             .format = format,
             .extent = {.width = width, .height = height, .depth = 1},
@@ -268,14 +264,9 @@ void DisplayBridge::Recreate(Slot& slot, u32 width, u32 height) {
     if (slot.texture == nullptr) {
         throw std::runtime_error{"Could not export the frame as a Metal texture"};
     }
-    slot.srgb_view = Adopt(slot.texture->newTextureView(MTL::PixelFormatBGRA8Unorm_sRGB));
-    if (!slot.srgb_view) {
-        throw std::runtime_error{"Could not make an sRGB view of the frame"};
-    }
     // Metal 4 reads only what is in the residency set; this texture comes
     // from the Vulkan allocator, which the set does not know about.
     device.AddResidentAllocation(slot.texture);
-    device.AddResidentAllocation(slot.srgb_view.get());
     device.CommitResidency();
 
     // The display expects frames in the GENERAL layout, which Metal has no
@@ -285,13 +276,13 @@ void DisplayBridge::Recreate(Slot& slot, u32 width, u32 height) {
 }
 
 Vulkan::Frame* DisplayBridge::SubmitAndPresent(
-    Vulkan::Frame* frame, u64 tick, const Core::Frontend::EmuWindow::WindowSystemInfo& window) {
+    Vulkan::Frame* frame, uint64_t tick, const Core::Frontend::EmuWindow::WindowSystemInfo& window) {
     const Vulkan::Device& vk_device = display.GetDevice();
     // Turn the Metal queue's progress into the binary semaphore the display
     // waits for before it reads the frame.
     const VkSemaphore wait = *metal_timeline;
     const VkSemaphore signal = *frame->render_ready;
-    const u64 signal_value = 0;
+    const uint64_t signal_value = 0;
     const VkTimelineSemaphoreSubmitInfo timeline{
         .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
         .pNext = nullptr,
@@ -383,7 +374,7 @@ void DisplayBridge::PresentThread(std::stop_token token) {
     }
 }
 
-void DisplayBridge::Present(Vulkan::Frame* frame, u64 tick,
+void DisplayBridge::Present(Vulkan::Frame* frame, uint64_t tick,
                             const Core::Frontend::EmuWindow::WindowSystemInfo& window) {
     SlotOf(frame).metal_tick = tick;
     if (!use_present_thread) {

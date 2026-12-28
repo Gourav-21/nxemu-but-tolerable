@@ -12,8 +12,8 @@
 #include "core/file_sys/partition_filesystem.h"
 #include "core/file_sys/vfs/vfs_offset.h"
 #include "core/loader/loader.h"
-#include "yuzu_common/logging/log.h"
 #include "common/polyfill_ranges.h"
+#include "module_common/log.h"
 
 #include "core/file_sys/fssystem/fssystem_compression_configuration.h"
 #include "core/file_sys/fssystem/fssystem_crypto_configuration.h"
@@ -22,9 +22,9 @@
 namespace FileSys
 {
 
-static u8 MasterKeyIdForKeyGeneration(u8 key_generation)
+static uint8_t MasterKeyIdForKeyGeneration(uint8_t key_generation)
 {
-    return std::max<u8>(key_generation, 1) - 1;
+    return std::max<uint8_t>(key_generation, 1) - 1;
 }
 
 NCA::NCA(VirtualFile file_, const NCA * base_nca) :
@@ -94,13 +94,21 @@ NCA::NCA(VirtualFile file_, const NCA * base_nca) :
         }
     }
 
-    const s32 fs_count = reader->GetFsCount();
+    const int32_t fs_count = reader->GetFsCount();
     NcaFileSystemDriver fs(base_nca ? base_nca->reader : nullptr, reader);
     std::vector<VirtualFile> filesystems(fs_count);
-    for (s32 i = 0; i < fs_count; i++)
+    for (int32_t i = 0; i < fs_count; i++)
     {
         NcaFsHeaderReader header_reader;
         const Result rc = fs.OpenStorage(&filesystems[i], &header_reader, i);
+        if (R_FAILED(rc) && base_nca == nullptr && header_reader.IsInitialized() &&
+            header_reader.GetFsType() == NcaFsHeader::FsType::RomFs &&
+            header_reader.GetPatchInfo().HasIndirectTable())
+        {
+            // The tables of a compressed update can be in the data it takes from the base
+            is_update = true;
+            continue;
+        }
         if (R_FAILED(rc))
         {
             status = LoaderResultStatus::ErrorBadNCAHeader;
@@ -251,12 +259,12 @@ RightsId NCA::GetRightsId() const
     return result;
 }
 
-u32 NCA::GetSDKVersion() const
+uint32_t NCA::GetSDKVersion() const
 {
     return reader->GetSdkAddonVersion();
 }
 
-u8 NCA::GetKeyGeneration() const
+uint8_t NCA::GetKeyGeneration() const
 {
     return reader->GetKeyGeneration();
 }

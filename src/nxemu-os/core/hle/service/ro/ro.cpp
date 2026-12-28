@@ -11,8 +11,8 @@
 #include "common/scope_exit.h"
 #include <array>
 #include <cstdint>
-#include "yuzu_common/logging/log.h"
 #include "core/hle/kernel/k_process.h"
+#include "module_common/log.h"
 
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ipc_helpers.h"
@@ -345,6 +345,7 @@ public:
 
     Result RegisterProcess(size_t* out_context_id, Kernel::KProcess* process, uint64_t process_id) {
         // Validate process id.
+        R_UNLESS(process != nullptr, RO::ResultInvalidProcess);
         R_UNLESS(process->GetProcessId() == process_id, RO::ResultInvalidProcess);
 
         // Check if a process context already exists.
@@ -385,8 +386,16 @@ public:
         R_UNLESS(process != nullptr, RO::ResultInvalidProcess);
 
         // Read NRR.
+        R_UNLESS(process->GetCoreMemory().IsValidVirtualAddressRange(nrr_address, nrr_size),
+                 RO::ResultInvalidAddress);
         NrrHeader header{};
         process->GetCoreMemory().ReadBlock(nrr_address, std::addressof(header), sizeof(header));
+
+        // The hash list must be inside the NRR.
+        const uint64_t hashes_offset = header.GetHashesOffset();
+        const uint64_t hashes_size = sizeof(Sha256Hash) * uint64_t{header.GetNumHashes()};
+        R_UNLESS(hashes_offset <= nrr_size && hashes_size <= nrr_size - hashes_offset,
+                 RO::ResultInvalidNrr);
 
         // Set NRR info.
         context->SetNrrInfoInUse(nrr_info, true);

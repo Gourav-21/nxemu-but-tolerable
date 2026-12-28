@@ -3,7 +3,6 @@
 
 #include <memory>
 
-#include "yuzu_common/logging/log.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/mii/mii.h"
@@ -16,6 +15,7 @@
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/set/system_settings_server.h"
 #include "core/hle/service/sm/sm.h"
+#include "module_common/log.h"
 
 namespace Service::Mii {
 
@@ -132,7 +132,7 @@ private:
 
     Result BuildDefault(Out<CharInfo> out_char_info, int32_t index) {
         LOG_DEBUG(Service_Mii, "called with index={}", index);
-        R_UNLESS(index < static_cast<int32_t>(RawData::DefaultMii.size()), ResultInvalidArgument);
+        R_UNLESS(index >= 0 && index < static_cast<int32_t>(RawData::DefaultMii.size()), ResultInvalidArgument);
 
         manager->BuildDefault(*out_char_info, index);
 

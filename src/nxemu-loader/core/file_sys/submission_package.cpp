@@ -16,8 +16,8 @@
 #include "core/file_sys/submission_package.h"
 #include "core/loader/loader.h"
 #include "common/hex_util.h"
-#include "yuzu_common/common_types.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
+#include <cstdint>
 
 namespace FileSys
 {
@@ -78,7 +78,12 @@ uint64_t NSP::GetProgramTitleID() const
     uint64_t program_id = expected_program_id;
     if (program_id == 0)
     {
-        if (!program_status.empty())
+        // A cartridge can hold several applications: the console lists its first one first
+        if (program_status.contains(first_application_id))
+        {
+            program_id = first_application_id;
+        }
+        else if (!program_status.empty())
         {
             program_id = program_status.begin()->first;
         }
@@ -124,9 +129,9 @@ std::vector<uint64_t> NSP::GetProgramTitleIDs() const
     return out;
 }
 
-u32 NSP::GetTitleVersion(uint64_t title_id) const
+uint32_t NSP::GetTitleVersion(uint64_t title_id) const
 {
-    const std::map<uint64_t, u32>::const_iterator it = title_versions.find(title_id);
+    const std::map<uint64_t, uint32_t>::const_iterator it = title_versions.find(title_id);
     return it == title_versions.end() ? 0 : it->second;
 }
 
@@ -311,6 +316,10 @@ void NSP::ReadNCAs(const std::vector<VirtualFile> & files)
                 continue;
             }
 
+            if (first_application_id == 0 && cnmt.GetType() == LoaderTitleType::Application)
+            {
+                first_application_id = cnmt.GetTitleID();
+            }
             title_versions[cnmt.GetTitleID()] = cnmt.GetTitleVersion();
             ncas[cnmt.GetTitleID()][{cnmt.GetType(), LoaderContentRecordType::Meta}] = nca;
 

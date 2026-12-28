@@ -4,7 +4,8 @@
 #include <algorithm>
 #include <bitset>
 #include "common/asserts.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
+#include "yuzu_video_core/address_types.h"
 #include "yuzu_video_core/engines/kepler_compute.h"
 #include "yuzu_video_core/engines/maxwell_3d.h"
 #include "yuzu_video_core/memory_manager.h"
@@ -30,14 +31,18 @@ void KeplerCompute::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) 
 
 void KeplerCompute::ConsumeSinkImpl() {
     for (auto [method, value] : method_sink) {
-        regs.reg_array[method] = value;
+        if (method < Regs::NUM_REGS) {
+            regs.reg_array[method] = value;
+        }
     }
     method_sink.clear();
 }
 
-void KeplerCompute::CallMethod(u32 method, u32 method_argument, bool) {
-    ASSERT_MSG(method < Regs::NUM_REGS,
-               "Invalid KeplerCompute register, increase the size of the Regs structure");
+void KeplerCompute::CallMethod(uint32_t method, uint32_t method_argument, bool) {
+    if (method >= Regs::NUM_REGS) {
+        LOG_ERROR(HW_GPU, "Invalid KeplerCompute register 0x{:x}", method);
+        return;
+    }
 
     regs.reg_array[method] = method_argument;
 
@@ -71,7 +76,7 @@ void KeplerCompute::CallMethod(u32 method, u32 method_argument, bool) {
         std::optional<GPUVAddr> indirect;
         for (const UploadInfo& data : uploads) {
             const GPUVAddr offset = data.exec_address - launch_desc_loc;
-            if (offset / sizeof(u32) == LAUNCH_REG_INDEX(grid_dim_x)) {
+            if (offset / sizeof(uint32_t) == LAUNCH_REG_INDEX(grid_dim_x)) {
                 const bool source_dirty =
                     memory_manager.IsMemoryDirty(data.upload_address, data.copy_size);
                 if (data.was_dirty || source_dirty) {
@@ -88,8 +93,8 @@ void KeplerCompute::CallMethod(u32 method, u32 method_argument, bool) {
     }
 }
 
-void KeplerCompute::CallMultiMethod(u32 method, const u32* base_start, u32 amount,
-                                    u32 methods_pending) {
+void KeplerCompute::CallMultiMethod(uint32_t method, const uint32_t* base_start, uint32_t amount,
+                                    uint32_t methods_pending) {
     switch (method) {
     case KEPLER_COMPUTE_REG_INDEX(data_upload):
         upload_address = current_dma_segment;
@@ -98,7 +103,7 @@ void KeplerCompute::CallMultiMethod(u32 method, const u32* base_start, u32 amoun
         upload_state.ProcessData(base_start, amount);
         return;
     default:
-        for (u32 i = 0; i < amount; i++) {
+        for (uint32_t i = 0; i < amount; i++) {
             CallMethod(method, base_start[i], methods_pending - i <= 1);
         }
         break;
@@ -119,7 +124,7 @@ void KeplerCompute::ProcessLaunch(std::optional<GPUVAddr> indirect) {
     rasterizer->DispatchCompute(dispatch);
 }
 
-Texture::TICEntry KeplerCompute::GetTICEntry(u32 tic_index) const {
+Texture::TICEntry KeplerCompute::GetTICEntry(uint32_t tic_index) const {
     const GPUVAddr tic_address_gpu{regs.tic.Address() + tic_index * sizeof(Texture::TICEntry)};
 
     Texture::TICEntry tic_entry;
@@ -127,7 +132,7 @@ Texture::TICEntry KeplerCompute::GetTICEntry(u32 tic_index) const {
     return tic_entry;
 }
 
-Texture::TSCEntry KeplerCompute::GetTSCEntry(u32 tsc_index) const {
+Texture::TSCEntry KeplerCompute::GetTSCEntry(uint32_t tsc_index) const {
     const GPUVAddr tsc_address_gpu{regs.tsc.Address() + tsc_index * sizeof(Texture::TSCEntry)};
 
     Texture::TSCEntry tsc_entry;

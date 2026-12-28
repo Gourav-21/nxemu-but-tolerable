@@ -4,7 +4,8 @@
 #include <algorithm>
 
 #include "common/div_ceil.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
+#include "yuzu_video_core/host_shaders/vulkan_vtg_indirect_comp_spv.h"
 #include "yuzu_video_core/metal_common/metal_device.h"
 #include "yuzu_video_core/renderer_metal/mtl_index_pass.h"
 #include "yuzu_video_core/renderer_metal/mtl_scheduler.h"
@@ -19,22 +20,22 @@ namespace {
 using Topology = Tegra::Engines::Maxwell3D::Regs::PrimitiveTopology;
 using IndexFormat = Tegra::Engines::Maxwell3D::Regs::IndexFormat;
 
-constexpr u32 THREADGROUP_SIZE = 64;
+constexpr uint32_t THREADGROUP_SIZE = 64;
 
-constexpr u32 SOURCE_INDEX = 0;
-constexpr u32 DESTINATION_INDEX = 1;
-constexpr u32 PARAMS_INDEX = 2;
+constexpr uint32_t SOURCE_INDEX = 0;
+constexpr uint32_t DESTINATION_INDEX = 1;
+constexpr uint32_t PARAMS_INDEX = 2;
 
 /// Mirrors `Params` in the MSL. Kept plain so setBytes can push it inline.
 struct Params {
-    u32 index_size;
-    u32 base_vertex;
-    u32 num_source;
-    u32 num_threads;
-    u32 mode;
-    u32 value;
-    u32 verts_per_prim;
-    u32 expand_mode;
+    uint32_t index_size;
+    uint32_t base_vertex;
+    uint32_t num_source;
+    uint32_t num_threads;
+    uint32_t mode;
+    uint32_t value;
+    uint32_t verts_per_prim;
+    uint32_t expand_mode;
 };
 
 /// Source indices are read byte by byte: the guest picks the index width and the
@@ -222,78 +223,6 @@ kernel void convert_indices(device const uchar* src [[buffer(0)]],
     }
 }
 
-struct VtgIndirectParams {
-    uint args_word;
-    uint topology;
-    uint capacity;
-    uint indices_per_primitive;
-    uint instance_mask;
-};
-
-static uint VtgPrimitiveCountMsl(uint topology, uint count) {
-    switch (topology) {
-    case 0u: return count;                              // Points
-    case 1u: return count / 2u;                         // Lines
-    case 2u: return count >= 2u ? count : 0u;           // LineLoop
-    case 3u: return count >= 2u ? count - 1u : 0u;      // LineStrip
-    case 4u: return count / 3u;                         // Triangles
-    case 5u:                                            // TriangleStrip
-    case 6u: return count >= 3u ? count - 2u : 0u;      // TriangleFan
-    case 7u: return (count / 4u) * 2u;                  // Quads
-    case 8u: return count >= 4u ? ((count - 2u) / 2u) * 2u : 0u; // QuadStrip
-    case 9u: return count / 4u;                         // LinesAdjacency
-    case 10u: return count >= 4u ? count - 3u : 0u;     // LineStripAdjacency
-    case 11u: return count / 6u;                        // TrianglesAdjacency
-    case 12u: return count >= 6u ? (count - 4u) / 2u : 0u; // TriangleStripAdjacency
-    default: return 0u;
-    }
-}
-
-kernel void prepare_vtg_indirect(device const uint* args [[buffer(0)]],
-                                 device uint* info [[buffer(1)]],
-                                 device uint* commands [[buffer(2)]],
-                                 device atomic_uint* feedback [[buffer(3)]],
-                                 constant VtgIndirectParams& p [[buffer(4)]]) {
-    constexpr uint LOCAL_SIZE = 32u;
-    const uint count = args[p.args_word];
-    const uint instances = args[p.args_word + 1u] & p.instance_mask;
-    const uint first = args[p.args_word + 2u];
-    const uint base_instance = args[p.args_word + 3u];
-
-    const uint per_instance = VtgPrimitiveCountMsl(p.topology, count);
-    const bool overflows = count != 0u && instances > (0xffffffffu / count);
-    atomic_fetch_max_explicit(&feedback[0], overflows ? 0xffffffffu : (count * instances),
-                              memory_order_relaxed);
-
-    const uint drawn = count == 0u ? 0u : min(instances, p.capacity / count);
-    if (count != 0u && drawn < instances) {
-        atomic_store_explicit(&feedback[1], 1u, memory_order_relaxed);
-    }
-    const uint vertices = count * drawn;
-    const uint primitives = per_instance * drawn;
-
-    info[0] = count;
-    info[1] = max(drawn, 1u);
-    info[2] = first;
-    info[3] = base_instance;
-    info[6] = per_instance;
-
-    // Vertex compute dispatch indirect
-    commands[0] = primitives == 0u ? 0u : (vertices + LOCAL_SIZE - 1u) / LOCAL_SIZE;
-    commands[1] = 1u;
-    commands[2] = 1u;
-    // Geometry compute dispatch indirect
-    commands[3] = (primitives + LOCAL_SIZE - 1u) / LOCAL_SIZE;
-    commands[4] = 1u;
-    commands[5] = 1u;
-    // MTLDrawIndexedPrimitivesIndirectArguments
-    commands[6] = primitives * p.indices_per_primitive;
-    commands[7] = 1u;
-    commands[8] = 0u;
-    commands[9] = 0u;
-    commands[10] = 0u;
-}
-
 struct ConditionalDrawParams {
     ulong a_cpu_value;
     ulong b_cpu_value;
@@ -345,7 +274,7 @@ kernel void conditional_draw_args(device const ulong* vis [[buffer(0)]],
                         : ((p.a_cpu_value & 0xFFFFFFFF00000000ul) | (sum_a & 0xFFFFFFFFul));
         }
         if (p.mode == 2u) {
-            // RenderEnable::Mode::Conditional (matches Maxwell3D::ProcessQueryCondition)
+            // RenderEnable::Mode::Conditional (matches Maxwell3D::ProcessRenderCondition)
             execute = (val_a & 0xFFFFFFFFul) != 0ul && (val_a >> 32u) != 0ul;
         } else {
             ulong val_b = p.b_cpu_value;
@@ -381,7 +310,7 @@ kernel void conditional_draw_args(device const ulong* vis [[buffer(0)]],
 }
 )MSL";
 
-u32 IndexSize(IndexFormat format) {
+uint32_t IndexSize(IndexFormat format) {
     switch (format) {
     case IndexFormat::UnsignedByte:
         return 1;
@@ -392,6 +321,9 @@ u32 IndexSize(IndexFormat format) {
     }
     return 0;
 }
+
+/// Buffer index of the push constants of vulkan_vtg_indirect.comp, after its four buffers.
+constexpr uint32_t VTG_INDIRECT_PARAMS_INDEX = 4;
 
 } // Anonymous namespace
 
@@ -420,8 +352,10 @@ IndexPass::IndexPass(const Device& device_, Scheduler& scheduler_,
         BuildComputePipeline(device, library.get(), "byte_count_draw_args", "nxemu byte count");
     indirect_patch_state =
         BuildComputePipeline(device, library.get(), "patch_indirect", "nxemu indirect patch");
-    vtg_indirect_state = BuildComputePipeline(device, library.get(), "prepare_vtg_indirect",
-                                              "nxemu vtg indirect");
+    const Owned<MTL::Library> vtg_indirect = BuildHostLibrary(
+        device, VULKAN_VTG_INDIRECT_COMP_SPV, "vtg indirect", VTG_INDIRECT_PARAMS_INDEX);
+    vtg_indirect_state =
+        BuildComputePipeline(device, vtg_indirect.get(), "main0", "nxemu vtg indirect");
     conditional_draw_state = BuildComputePipeline(device, library.get(), "conditional_draw_args",
                                                   "nxemu conditional draw");
 }
@@ -430,11 +364,11 @@ IndexPass::~IndexPass() = default;
 
 PatchedIndirect IndexPass::MakeConditionalDrawArgs(MTL::Buffer* visibility_buffer,
                                                    const ConditionalDrawParams& params,
-                                                   u32 src_offset) {
+                                                   uint32_t src_offset) {
     if (!conditional_draw_state || visibility_buffer == nullptr) {
         return {};
     }
-    const u64 current_tick = scheduler.CurrentTick();
+    const uint64_t current_tick = scheduler.CurrentTick();
     if (conditional_arena.buffer == nullptr || conditional_arena.tick != current_tick ||
         conditional_arena.used + CONDITIONAL_ENTRY_STRIDE > conditional_arena.capacity) {
         const StagingBufferRef chunk =
@@ -444,13 +378,13 @@ PatchedIndirect IndexPass::MakeConditionalDrawArgs(MTL::Buffer* visibility_buffe
         }
         conditional_arena = ScratchArena{
             .buffer = chunk.buffer,
-            .base = static_cast<u32>(chunk.offset),
+            .base = static_cast<uint32_t>(chunk.offset),
             .used = 0,
             .capacity = CONDITIONAL_ARENA_SIZE,
             .tick = current_tick,
         };
     }
-    const u32 dst_offset = conditional_arena.base + conditional_arena.used;
+    const uint32_t dst_offset = conditional_arena.base + conditional_arena.used;
     conditional_arena.used += CONDITIONAL_ENTRY_STRIDE;
 
     MTL::Buffer* const dst_buffer = conditional_arena.buffer;
@@ -466,18 +400,18 @@ PatchedIndirect IndexPass::MakeConditionalDrawArgs(MTL::Buffer* visibility_buffe
     return PatchedIndirect{dst_buffer, dst_offset, CONDITIONAL_ENTRY_STRIDE, true};
 }
 
-PatchedIndirect IndexPass::MakeByteCountDrawArgs(MTL::Buffer* count_buffer, u32 count_offset,
-                                                u32 stride) {
+PatchedIndirect IndexPass::MakeByteCountDrawArgs(MTL::Buffer* count_buffer, uint32_t count_offset,
+                                                uint32_t stride) {
     if (!byte_count_state || count_buffer == nullptr || stride == 0) {
         return {};
     }
-    constexpr u32 ARGS_BYTES = 4 * sizeof(u32);
+    constexpr uint32_t ARGS_BYTES = 4 * sizeof(uint32_t);
     StagingBufferRef scratch = staging_pool.Request(ARGS_BYTES, MemoryUsage::DeviceLocal);
     if (scratch.buffer == nullptr) {
         return {};
     }
     MTL::ComputePipelineState* state = byte_count_state.get();
-    const std::array<u32, 2> info{count_offset / static_cast<u32>(sizeof(u32)), stride};
+    const std::array<uint32_t, 2> info{count_offset / static_cast<uint32_t>(sizeof(uint32_t)), stride};
     // Opening a compute encoder closes any render pass on the worker, so the
     // recording-side mirror must be told or the next draw is silently dropped.
     scheduler.RequestOutsideRenderPassOperationContext();
@@ -494,26 +428,26 @@ PatchedIndirect IndexPass::MakeByteCountDrawArgs(MTL::Buffer* count_buffer, u32 
         encoder->barrierBeforeQueueStages(
             static_cast<MTL::Stages>(MTL::StageDispatch | MTL::StageBlit), MTL::StageAll);
     });
-    return PatchedIndirect{scratch.buffer, static_cast<u32>(scratch.offset), ARGS_BYTES, true};
+    return PatchedIndirect{scratch.buffer, static_cast<uint32_t>(scratch.offset), ARGS_BYTES, true};
 }
 
-PatchedIndirect IndexPass::PrepareVtgIndirect(MTL::Buffer* args_buffer, u32 args_offset,
-                                              MTL::Buffer* info_buffer, u32 info_offset,
-                                              MTL::Buffer* feedback_buffer, u32 feedback_offset,
-                                              u32 topology, u32 capacity,
-                                              u32 indices_per_primitive, u32 instance_mask) {
+PatchedIndirect IndexPass::PrepareVtgIndirect(MTL::Buffer* args_buffer, uint32_t args_offset,
+                                              MTL::Buffer* info_buffer, uint32_t info_offset,
+                                              MTL::Buffer* feedback_buffer, uint32_t feedback_offset,
+                                              uint32_t topology, uint32_t capacity,
+                                              uint32_t indices_per_primitive, uint32_t instance_mask) {
     if (!vtg_indirect_state || args_buffer == nullptr || info_buffer == nullptr ||
         feedback_buffer == nullptr) {
         return {};
     }
-    constexpr u32 COMMAND_BYTES = 11 * sizeof(u32);
+    constexpr uint32_t COMMAND_BYTES = 11 * sizeof(uint32_t);
     StagingBufferRef commands = staging_pool.Request(COMMAND_BYTES, MemoryUsage::DeviceLocal);
     if (commands.buffer == nullptr) {
         return {};
     }
-    const u32 aligned_args = Common::AlignDown(args_offset, 16u);
-    const std::array<u32, 5> params{
-        (args_offset - aligned_args) / static_cast<u32>(sizeof(u32)),
+    const uint32_t aligned_args = Common::AlignDown(args_offset, 16u);
+    const std::array<uint32_t, 5> params{
+        (args_offset - aligned_args) / static_cast<uint32_t>(sizeof(uint32_t)),
         topology,
         capacity,
         indices_per_primitive,
@@ -532,31 +466,31 @@ PatchedIndirect IndexPass::PrepareVtgIndirect(MTL::Buffer* args_buffer, u32 args
         encoder->setBuffer(info_buffer, info_offset, 1);
         encoder->setBuffer(commands.buffer, commands.offset, 2);
         encoder->setBuffer(feedback_buffer, feedback_offset, 3);
-        encoder->setBytes(params.data(), sizeof(params), 4);
+        encoder->setBytes(params.data(), sizeof(params), VTG_INDIRECT_PARAMS_INDEX);
         encoder->dispatchThreads(MTL::Size::Make(1, 1, 1), MTL::Size::Make(1, 1, 1));
         encoder->barrierBeforeQueueStages(
             static_cast<MTL::Stages>(MTL::StageDispatch | MTL::StageBlit), MTL::StageAll);
     });
-    return PatchedIndirect{commands.buffer, static_cast<u32>(commands.offset), COMMAND_BYTES, true};
+    return PatchedIndirect{commands.buffer, static_cast<uint32_t>(commands.offset), COMMAND_BYTES, true};
 }
 
-PatchedIndirect IndexPass::PatchIndirectCount(MTL::Buffer* src, u32 src_offset, u32 stride,
-                                             u32 max_entries, MTL::Buffer* count_buffer,
-                                             u32 count_offset, bool is_indexed,
+PatchedIndirect IndexPass::PatchIndirectCount(MTL::Buffer* src, uint32_t src_offset, uint32_t stride,
+                                             uint32_t max_entries, MTL::Buffer* count_buffer,
+                                             uint32_t count_offset, bool is_indexed,
                                              bool use_upload_compute) {
     if (!indirect_patch_state || src == nullptr || count_buffer == nullptr || max_entries == 0) {
         return {};
     }
-    // Both argument layouts are u32 only, the indexed one is five words.
-    const u32 words_per_entry = is_indexed ? 5u : 4u;
-    const u32 dst_stride_words = words_per_entry;
-    const u32 dst_bytes = dst_stride_words * static_cast<u32>(sizeof(u32)) * max_entries;
-    const u32 alloc_bytes = Common::AlignUp(dst_bytes, 16u);
+    // Both argument layouts are uint32_t only, the indexed one is five words.
+    const uint32_t words_per_entry = is_indexed ? 5u : 4u;
+    const uint32_t dst_stride_words = words_per_entry;
+    const uint32_t dst_bytes = dst_stride_words * static_cast<uint32_t>(sizeof(uint32_t)) * max_entries;
+    const uint32_t alloc_bytes = Common::AlignUp(dst_bytes, 16u);
 
     MTL::Buffer* dst_buffer = nullptr;
-    u32 dst_offset = 0;
+    uint32_t dst_offset = 0;
     if (alloc_bytes <= INDIRECT_ARENA_SIZE) {
-        const u64 current_tick = scheduler.CurrentTick();
+        const uint64_t current_tick = scheduler.CurrentTick();
         if (indirect_arena.buffer == nullptr || indirect_arena.tick != current_tick ||
             indirect_arena.used + alloc_bytes > indirect_arena.capacity) {
             const StagingBufferRef chunk =
@@ -566,7 +500,7 @@ PatchedIndirect IndexPass::PatchIndirectCount(MTL::Buffer* src, u32 src_offset, 
             }
             indirect_arena = ScratchArena{
                 .buffer = chunk.buffer,
-                .base = static_cast<u32>(chunk.offset),
+                .base = static_cast<uint32_t>(chunk.offset),
                 .used = 0,
                 .capacity = INDIRECT_ARENA_SIZE,
                 .tick = current_tick,
@@ -581,24 +515,24 @@ PatchedIndirect IndexPass::PatchIndirectCount(MTL::Buffer* src, u32 src_offset, 
             return {};
         }
         dst_buffer = scratch.buffer;
-        dst_offset = static_cast<u32>(scratch.offset);
+        dst_offset = static_cast<uint32_t>(scratch.offset);
     }
     // A stride the guest left at zero means tightly packed.
-    const u32 src_stride_words =
-        (stride != 0 ? stride : words_per_entry * static_cast<u32>(sizeof(u32))) /
-        static_cast<u32>(sizeof(u32));
+    const uint32_t src_stride_words =
+        (stride != 0 ? stride : words_per_entry * static_cast<uint32_t>(sizeof(uint32_t))) /
+        static_cast<uint32_t>(sizeof(uint32_t));
 
     struct Info {
-        u32 max_entries;
-        u32 src_stride_words;
-        u32 dst_stride_words;
-        u32 words_per_entry;
-        u32 count_word;
+        uint32_t max_entries;
+        uint32_t src_stride_words;
+        uint32_t dst_stride_words;
+        uint32_t words_per_entry;
+        uint32_t count_word;
     } info{max_entries, src_stride_words, dst_stride_words, words_per_entry,
-           count_offset / static_cast<u32>(sizeof(u32))};
+           count_offset / static_cast<uint32_t>(sizeof(uint32_t))};
 
     MTL::ComputePipelineState* state = indirect_patch_state.get();
-    const u32 src_byte_offset = src_offset;
+    const uint32_t src_byte_offset = src_offset;
     if (use_upload_compute) {
         // Inputs were written in an earlier submission (or uploaded on the upload
         // encoder, which barriers Blit -> Dispatch). Running on the upload compute
@@ -632,20 +566,20 @@ PatchedIndirect IndexPass::PatchIndirectCount(MTL::Buffer* src, u32 src_offset, 
         });
     }
 
-    return PatchedIndirect{dst_buffer, dst_offset, dst_stride_words * static_cast<u32>(sizeof(u32)),
+    return PatchedIndirect{dst_buffer, dst_offset, dst_stride_words * static_cast<uint32_t>(sizeof(uint32_t)),
                            true};
 }
 
-ConvertedIndices IndexPass::Convert(Topology topology, IndexFormat format, u32 num_indices,
-                                    u32 base_vertex, MTL::Buffer* src, u32 src_offset) {
-    const u32 index_size = IndexSize(format);
+ConvertedIndices IndexPass::Convert(Topology topology, IndexFormat format, uint32_t num_indices,
+                                    uint32_t base_vertex, MTL::Buffer* src, uint32_t src_offset) {
+    const uint32_t index_size = IndexSize(format);
     if (index_size == 0 || num_indices == 0) {
         return {};
     }
 
     Mode mode{};
-    u32 primitives = 0;
-    u32 output = 0;
+    uint32_t primitives = 0;
+    uint32_t output = 0;
     switch (topology) {
     case Topology::Quads:
         mode = Mode::Quads;
@@ -679,10 +613,10 @@ ConvertedIndices IndexPass::Convert(Topology topology, IndexFormat format, u32 n
     return Run(mode, index_size, num_indices, output, primitives, base_vertex, src, src_offset);
 }
 
-ConvertedIndices IndexPass::Widen(IndexFormat format, u32 num_indices, u32 base_vertex,
-                                  MTL::Buffer* src, u32 src_offset, u32 restart_index,
-                                  u32 list_verts_per_prim) {
-    const u32 index_size = IndexSize(format);
+ConvertedIndices IndexPass::Widen(IndexFormat format, uint32_t num_indices, uint32_t base_vertex,
+                                  MTL::Buffer* src, uint32_t src_offset, uint32_t restart_index,
+                                  uint32_t list_verts_per_prim) {
+    const uint32_t index_size = IndexSize(format);
     if (index_size == 0 || num_indices == 0) {
         return {};
     }
@@ -690,7 +624,7 @@ ConvertedIndices IndexPass::Widen(IndexFormat format, u32 num_indices, u32 base_
                src_offset, restart_index, list_verts_per_prim);
 }
 
-u32 IndexPass::VerticesPerPrimitive(Topology topology) {
+uint32_t IndexPass::VerticesPerPrimitive(Topology topology) {
     switch (topology) {
     case Topology::Points:
         return 1;
@@ -716,7 +650,7 @@ u32 IndexPass::VerticesPerPrimitive(Topology topology) {
     }
 }
 
-u32 IndexPass::PrimitiveCount(Topology topology, u32 count) {
+uint32_t IndexPass::PrimitiveCount(Topology topology, uint32_t count) {
     switch (topology) {
     case Topology::Points:
         return count;
@@ -742,15 +676,15 @@ u32 IndexPass::PrimitiveCount(Topology topology, u32 count) {
 }
 
 ConvertedIndices IndexPass::ExpandPrimitives(Topology topology, IndexFormat format,
-                                             bool is_indexed, u32 count, u32 base_vertex,
-                                             MTL::Buffer* src, u32 src_offset) {
-    const u32 verts = VerticesPerPrimitive(topology);
-    const u32 primitives = PrimitiveCount(topology, count);
+                                             bool is_indexed, uint32_t count, uint32_t base_vertex,
+                                             MTL::Buffer* src, uint32_t src_offset) {
+    const uint32_t verts = VerticesPerPrimitive(topology);
+    const uint32_t primitives = PrimitiveCount(topology, count);
     if (verts == 0 || primitives == 0) {
         return {};
     }
     // Zero means the source is the vertex numbering itself.
-    const u32 index_size = is_indexed ? IndexSize(format) : 0;
+    const uint32_t index_size = is_indexed ? IndexSize(format) : 0;
     if (is_indexed && (index_size == 0 || src == nullptr)) {
         return {};
     }
@@ -774,10 +708,10 @@ ConvertedIndices IndexPass::ExpandPrimitives(Topology topology, IndexFormat form
     }
 
     return Run(Mode::Expand, index_size, count, primitives * verts, primitives, base_vertex, src,
-               src_offset, 0xFFFFFFFFu, verts, static_cast<u32>(expand));
+               src_offset, 0xFFFFFFFFu, verts, static_cast<uint32_t>(expand));
 }
 
-void IndexPass::Fill(MTL::Buffer* dst, u32 offset, u32 num_words, u32 value) {
+void IndexPass::Fill(MTL::Buffer* dst, uint32_t offset, uint32_t num_words, uint32_t value) {
     if (!pipeline_state || dst == nullptr || num_words == 0) {
         return;
     }
@@ -786,13 +720,13 @@ void IndexPass::Fill(MTL::Buffer* dst, u32 offset, u32 num_words, u32 value) {
         .base_vertex = 0,
         .num_source = num_words,
         .num_threads = num_words,
-        .mode = static_cast<u32>(Mode::Fill),
+        .mode = static_cast<uint32_t>(Mode::Fill),
         .value = value,
         .verts_per_prim = 0,
         .expand_mode = 0,
     };
     MTL::ComputePipelineState* const state = pipeline_state.get();
-    const u32 groups = Common::DivCeil(num_words, THREADGROUP_SIZE);
+    const uint32_t groups = Common::DivCeil(num_words, THREADGROUP_SIZE);
     scheduler.RequestOutsideRenderPassOperationContext();
     scheduler.Record([state, dst, offset, params, groups](CommandContext& context) {
         ComputeEncoder encoder = context.RequestCompute();
@@ -809,14 +743,14 @@ void IndexPass::Fill(MTL::Buffer* dst, u32 offset, u32 num_words, u32 value) {
     });
 }
 
-ConvertedIndices IndexPass::Run(Mode mode, u32 index_size, u32 num_source, u32 num_output,
-                                u32 num_threads, u32 base_vertex, MTL::Buffer* src,
-                                u32 src_offset, u32 value, u32 verts_per_prim, u32 expand_mode) {
+ConvertedIndices IndexPass::Run(Mode mode, uint32_t index_size, uint32_t num_source, uint32_t num_output,
+                                uint32_t num_threads, uint32_t base_vertex, MTL::Buffer* src,
+                                uint32_t src_offset, uint32_t value, uint32_t verts_per_prim, uint32_t expand_mode) {
     if (!pipeline_state || num_output == 0) {
         return {};
     }
 
-    const size_t bytes = static_cast<size_t>(num_output) * sizeof(u32);
+    const size_t bytes = static_cast<size_t>(num_output) * sizeof(uint32_t);
     const StagingBufferRef ref = staging_pool.Request(bytes, MemoryUsage::DeviceLocal);
     if (ref.buffer == nullptr) {
         LOG_WARNING(Render_Metal, "No staging space for {} converted indices", num_output);
@@ -828,7 +762,7 @@ ConvertedIndices IndexPass::Run(Mode mode, u32 index_size, u32 num_source, u32 n
         .base_vertex = base_vertex,
         .num_source = num_source,
         .num_threads = num_threads,
-        .mode = static_cast<u32>(mode),
+        .mode = static_cast<uint32_t>(mode),
         .value = value,
         .verts_per_prim = verts_per_prim,
         .expand_mode = expand_mode,
@@ -836,8 +770,8 @@ ConvertedIndices IndexPass::Run(Mode mode, u32 index_size, u32 num_source, u32 n
 
     MTL::ComputePipelineState* const state = pipeline_state.get();
     MTL::Buffer* const dst = ref.buffer;
-    const u32 dst_offset = static_cast<u32>(ref.offset);
-    const u32 groups = Common::DivCeil(num_threads, THREADGROUP_SIZE);
+    const uint32_t dst_offset = static_cast<uint32_t>(ref.offset);
+    const uint32_t groups = Common::DivCeil(num_threads, THREADGROUP_SIZE);
     // Mode::Expand (VTG/XFB) can read a buffer just written by Convert/Widen on the
     // same draw; keep it on the main encoder (which already runs outside a render pass
     // after WorkerFinishUpload) to avoid a Dispatch->Dispatch hazard on the upload encoder.

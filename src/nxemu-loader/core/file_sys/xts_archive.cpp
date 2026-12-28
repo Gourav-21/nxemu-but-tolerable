@@ -16,8 +16,8 @@
 #include "core/crypto/key_manager.h"
 #include "core/crypto/xts_encryption_layer.h"
 #include "common/hex_util.h"
-#include "yuzu_common/common_types.h"
-#include "yuzu_common/logging/formatter.h"
+#include <cstdint>
+#include "module_common/formatter.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/vfs/vfs_offset.h"
 #include "core/file_sys/xts_archive.h"
@@ -85,7 +85,7 @@ NAX::NAX(VirtualFile file_)
     status = Parse(std::format("/registered/{}/{}.nca", two_dir, nca_id));
 }
 
-NAX::NAX(VirtualFile file_, std::array<u8, 0x10> nca_id)
+NAX::NAX(VirtualFile file_, std::array<uint8_t, 0x10> nca_id)
     : header(std::make_unique<NAXHeader>()), file(std::move(file_)),
       keys{Core::Crypto::KeyManager::Instance()} {
     Core::Crypto::SHA256Hash hash{};

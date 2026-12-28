@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <initializer_list>
 
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 #include "yuzu_video_core/control/channel_state.h"
 #include "yuzu_video_core/dirty_flags.h"
 #include "yuzu_video_core/engines/maxwell_3d.h"
@@ -187,10 +187,6 @@ IR::GroupMask StateTracker::DynamicGroups(const DynamicFeatures& features) {
 void StateTracker::AddChanges(Maxwell3D& maxwell3d, const IR::StateChanges& changes,
                               IR::GroupMask dynamic_groups) {
     VideoCommon::Dirty::AddChanges(maxwell3d, changes, GROUP_FLAGS, dynamic_groups);
-}
-
-void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state) {
-    TakeChangesFromBlocks(channel_state.maxwell_3d->dirty);
 }
 
 void StateTracker::ChangeChannel(Tegra::Control::ChannelState& channel_state) {

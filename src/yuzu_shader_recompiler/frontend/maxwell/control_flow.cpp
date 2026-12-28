@@ -33,8 +33,8 @@ struct Compare {
     }
 };
 
-u32 BranchOffset(Location pc, Instruction inst) {
-    return pc.Offset() + static_cast<u32>(inst.branch.Offset()) + 8u;
+uint32_t BranchOffset(Location pc, Instruction inst) {
+    return pc.Offset() + static_cast<uint32_t>(inst.branch.Offset()) + 8u;
 }
 
 void Split(Block* old_block, Block* new_block, Location pc) {
@@ -177,6 +177,7 @@ Function::Function(ObjectPool<Block>& block_pool, Location start_address)
     Label& label{labels.emplace_back()};
     label.address = start_address;
     label.block = block_pool.Create(Block{});
+    entry_block = label.block;
     label.block->begin = start_address;
     label.block->end = start_address;
     label.block->end_class = EndClass::Branch;
@@ -187,8 +188,8 @@ Function::Function(ObjectPool<Block>& block_pool, Location start_address)
 
 CFG::CFG(Environment& env_, ObjectPool<Block>& block_pool_, Location start_address,
          bool exits_to_dispatcher_)
-    : env{env_}, block_pool{block_pool_}, program_start{start_address}, exits_to_dispatcher{
-                                                                            exits_to_dispatcher_} {
+    : env{env_}, block_pool{block_pool_}, program_start{start_address},
+      lowest_read{start_address}, exits_to_dispatcher{exits_to_dispatcher_} {
     if (exits_to_dispatcher) {
         dispatch_block = block_pool.Create(Block{});
         dispatch_block->begin = {};
@@ -279,12 +280,13 @@ CFG::AnalysisState CFG::AnalyzeInst(Block* block, FunctionId function_id, Locati
     // A program with no reachable end would be followed through the memory after it without
     // bound: zero words decode, and so does most data. Calls and branches before the start are
     // allowed as far as after it.
-    const u32 start{program_start.Offset()};
-    const u32 distance{pc.Offset() >= start ? pc.Offset() - start : start - pc.Offset()};
+    const uint32_t start{program_start.Offset()};
+    const uint32_t distance{pc.Offset() >= start ? pc.Offset() - start : start - pc.Offset()};
     if (distance >= MAX_PROGRAM_SIZE) {
         throw RuntimeError("Program analysis reached {}, {:#x} bytes or more from its start {}", pc,
                            MAX_PROGRAM_SIZE, program_start);
     }
+    lowest_read = (std::min)(lowest_read, pc);
     const Instruction inst{env.ReadInstruction(pc.Offset())};
     const Opcode opcode{Decode(inst.raw)};
     switch (opcode) {
@@ -300,7 +302,13 @@ CFG::AnalysisState CFG::AnalyzeInst(Block* block, FunctionId function_id, Locati
             AnalyzeBRA(block, function_id, pc, inst, IsAbsoluteJump(opcode));
             break;
         case Opcode::RET:
-            block->end_class = EndClass::Return;
+            if (const std::optional<Location> return_pc{block->stack.Peek(Token::PRET)}) {
+                // Return to the address a PRET of this function pushed
+                block->branch_true = AddLabel(block, block->stack.Remove(Token::PRET), *return_pc,
+                                              function_id);
+            } else {
+                block->end_class = EndClass::Return;
+            }
             break;
         default:
             break;
@@ -330,6 +338,7 @@ CFG::AnalysisState CFG::AnalyzeInst(Block* block, FunctionId function_id, Locati
     case Opcode::PCNT:
     case Opcode::PEXIT:
     case Opcode::PLONGJMP:
+    case Opcode::PRET:
     case Opcode::SSY:
         block->stack.Push(OpcodeToken(opcode), BranchOffset(pc, inst));
         return AnalysisState::Continue;
@@ -338,8 +347,6 @@ CFG::AnalysisState CFG::AnalyzeInst(Block* block, FunctionId function_id, Locati
         return AnalyzeBRX(block, pc, inst, IsAbsoluteJump(opcode), function_id);
     case Opcode::EXIT:
         return AnalyzeEXIT(block, function_id, pc, inst);
-    case Opcode::PRET:
-        throw NotImplementedException("PRET flow analysis");
     case Opcode::CAL:
     case Opcode::JCAL: {
         const bool is_absolute{IsAbsoluteJump(opcode)};
@@ -443,23 +450,27 @@ void CFG::AnalyzeBRA(Block* block, FunctionId function_id, Location pc, Instruct
 
 CFG::AnalysisState CFG::AnalyzeBRX(Block* block, Location pc, Instruction inst, bool is_absolute,
                                    FunctionId function_id) {
-    const std::optional brx_table{TrackIndirectBranchTable(env, pc, program_start)};
+    const std::optional brx_table{TrackIndirectBranchTable(env, pc, lowest_read)};
     if (!brx_table) {
         throw NotImplementedException("Failed to track indirect branch");
+    }
+    if (brx_table->cbuf_index >= Info::MAX_CBUFS) {
+        throw NotImplementedException("Indirect branch table in constant buffer {}",
+                                      brx_table->cbuf_index);
     }
     const IR::FlowTest flow_test{inst.branch.flow_test};
     const Predicate pred{inst.Pred()};
     if (flow_test != IR::FlowTest::T || pred != Predicate{true}) {
         throw NotImplementedException("Conditional indirect branch");
     }
-    std::vector<u32> targets;
+    std::vector<uint32_t> targets;
     targets.reserve(brx_table->num_entries);
-    for (u32 i = 0; i < brx_table->num_entries; ++i) {
-        u32 target{env.ReadCbufValue(brx_table->cbuf_index, brx_table->cbuf_offset + i * 4)};
+    for (uint32_t i = 0; i < brx_table->num_entries; ++i) {
+        uint32_t target{env.ReadCbufValue(brx_table->cbuf_index, brx_table->cbuf_offset + i * 4)};
         if (!is_absolute) {
             target += pc.Offset();
         }
-        target += static_cast<u32>(brx_table->branch_offset);
+        target += static_cast<uint32_t>(brx_table->branch_offset);
         target += 8;
         targets.push_back(target);
     }
@@ -467,7 +478,7 @@ CFG::AnalysisState CFG::AnalyzeBRX(Block* block, Location pc, Instruction inst, 
     targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
 
     block->indirect_branches.reserve(targets.size());
-    for (const u32 target : targets) {
+    for (const uint32_t target : targets) {
         Block* const branch{AddLabel(block, block->stack, target, function_id)};
         block->indirect_branches.push_back({
             .block = branch,
@@ -645,7 +656,7 @@ std::string CFG::Dot() const {
         if (function.blocks.empty()) {
             dot += "Start;\n";
         } else {
-            dot += fmt::format("\tStart -> {};\n", NameOf(*function.blocks.begin()));
+            dot += fmt::format("\tStart -> {};\n", NameOf(*function.entry_block));
         }
         dot += fmt::format("\tStart [shape=diamond];\n");
     }

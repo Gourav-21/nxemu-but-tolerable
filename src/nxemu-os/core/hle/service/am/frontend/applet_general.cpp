@@ -10,8 +10,8 @@
 #include "common/hex_util.h"
 #include <array>
 #include <cstdint>
-#include "yuzu_common/logging/log.h"
 #include "common/asserts.h"
+#include "module_common/log.h"
 
 namespace Service::AM::Frontend
 {
@@ -67,7 +67,7 @@ void Auth::Initialize()
     static_assert(sizeof(Arg) == 0xC, "Arg (AuthApplet) has incorrect size.");
 
     Arg arg{};
-    std::memcpy(&arg, data.data(), sizeof(Arg));
+    ReadArgument(arg, data);
 
     type = arg.type;
     arg0 = arg.arg0;

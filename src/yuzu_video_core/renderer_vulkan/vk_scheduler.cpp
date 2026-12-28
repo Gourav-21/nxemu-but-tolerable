@@ -12,9 +12,11 @@
 #include "yuzu_video_core/renderer_vulkan/vk_query_cache.h"
 #include "yuzu_video_core/gpu_time_status.h"
 
+#include "common/scope_exit.h"
 #include "common/spin_lock.h"
 #include "common/thread.h"
-#include "yuzu_common/common_types.h"
+#include <array>
+#include <cstdint>
 #include "yuzu_video_core/renderer_vulkan/vk_command_pool.h"
 #include "yuzu_video_core/renderer_vulkan/vk_gpu_timer.h"
 #include "yuzu_video_core/renderer_vulkan/vk_master_semaphore.h"
@@ -27,6 +29,7 @@
 #include "video_settings.h"
 #if defined(__ANDROID__) && defined(NXEMU_ENABLE_ANDROID_ADPF)
 #include "yuzu_video_core/android/performance_hint.h"
+#include "yuzu_video_core/lock_order.h"
 #endif
 
 namespace Vulkan {
@@ -36,7 +39,7 @@ namespace {
 /// chunks came within it: then the spin costs less than the wake the GPU thread would pay.
 constexpr std::chrono::microseconds WorkerSpinWindow = std::chrono::microseconds{50};
 /// Chunks dispatched without urgency wake a sleeping worker once this many wait
-constexpr u32 LazyWakeChunks = 2;
+constexpr uint32_t LazyWakeChunks = 2;
 /// Once this many overlapping draws have run after a compute burst, fold the pending compute
 /// visibility barrier for free into the next natural EndRenderPass transition so subsequent
 /// passes pay zero per-draw conflict checks and zero extra barrier commands.
@@ -65,10 +68,10 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
 
 Scheduler::~Scheduler() = default;
 
-u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
+uint64_t Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
                      std::optional<std::chrono::nanoseconds> frame_budget) {
     // When flushing, we only send data to the worker thread; no waiting is necessary.
-    const u64 signal_value = SubmitExecution(signal_semaphore, wait_semaphore, frame_budget);
+    const uint64_t signal_value = SubmitExecution(signal_semaphore, wait_semaphore, frame_budget);
     AllocateNewContext();
     return signal_value;
 }
@@ -76,7 +79,7 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
 void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
     const StallProfile profile{"finish", CurrentTick()};
     // When finishing, we need to wait for the submission to have executed on the device.
-    const u64 presubmit_tick = CurrentTick();
+    const uint64_t presubmit_tick = CurrentTick();
     SubmitExecution(signal_semaphore, wait_semaphore);
     Wait(presubmit_tick);
     // All submitted GPU work has completed on the device before the new context begins.
@@ -91,6 +94,8 @@ void Scheduler::WaitWorker() {
     const Common::Android::PerformanceHintWait hint_wait;
 #endif
 
+    Common::LockOrder::Wait(this, Common::LockOrder::Recorder);
+
     // Ensure the queue is drained.
     {
         std::unique_lock ql{queue_mutex};
@@ -104,7 +109,7 @@ void Scheduler::WaitWorker() {
 }
 
 void Scheduler::DispatchWork(bool urgent) {
-    u32 queued;
+    uint32_t queued;
     if (chunk->Empty()) {
         if (!urgent) {
             return;
@@ -133,7 +138,22 @@ void Scheduler::DispatchWorkIfChunkFilled(size_t min_bytes) {
     }
 }
 
-void Scheduler::RequestRenderpass(const Framebuffer* framebuffer, u32 color_scratch_mask) {
+#ifdef NXEMU_VK_PASS_PROFILE
+#undef PASS_CALLER_PARAM
+#define PASS_CALLER_PARAM , const std::source_location& caller
+#endif
+
+void Scheduler::RequestRenderpass(const Framebuffer* framebuffer,
+                                  uint32_t color_scratch_mask PASS_CALLER_PARAM) {
+#ifdef NXEMU_VK_PASS_PROFILE
+    const bool guest_draw =
+        std::string_view{caller.file_name()}.ends_with("vk_graphics_pipeline.cpp");
+    SCOPE_EXIT {
+        if (!guest_draw) {
+            pass_counters.WriteAll();
+        }
+    };
+#endif
     color_scratch_mask &= framebuffer->DuplicateColorAttachmentMask();
     const VkRenderPass renderpass = framebuffer->RenderPassVariant(color_scratch_mask);
     const VkFramebuffer framebuffer_handle = framebuffer->HandleVariant(color_scratch_mask);
@@ -143,7 +163,16 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer, u32 color_scra
         render_area.height == state.render_area.height) {
         return;
     }
-    RequestOutsideRenderPassOperationContext();
+    RequestOutsideRenderPassOperationContext(0, nullptr PASS_CALLER);
+#ifdef NXEMU_VK_PASS_PROFILE
+    pass_counters.Begin(framebuffer_handle, uint64_t{render_area.width} * render_area.height,
+                        framebuffer->NumImages());
+    pass_has_depth = framebuffer->HasAspectDepthBit() || framebuffer->HasAspectStencilBit();
+    pass_color_mask = 0;
+    for (size_t slot = 0; slot < VideoCommon::NUM_RT; ++slot) {
+        pass_color_mask |= framebuffer->HasAspectColorBit(slot) ? 1U << slot : 0U;
+    }
+#endif
     state.renderpass = renderpass;
     state.framebuffer = framebuffer_handle;
     state.render_area = render_area;
@@ -159,7 +188,7 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer, u32 color_scra
     }
 }
 
-bool Scheduler::RequestClearingRenderpass(const Framebuffer* framebuffer, u32 clear_bits,
+bool Scheduler::RequestClearingRenderpass(const Framebuffer* framebuffer, uint32_t clear_bits,
                                           size_t slot, const VkClearValue& value) {
     RequestRenderpass(framebuffer);
     // A query or a render condition resumed in the pass has begun it
@@ -210,10 +239,11 @@ void Scheduler::BeginPendingPass() {
 }
 
 bool Scheduler::RequestOutsideRenderPassOperationContext(
-    VkPipelineStageFlags extra_src_stages, const VkMemoryBarrier* extra_memory_barrier) {
+    VkPipelineStageFlags extra_src_stages,
+    const VkMemoryBarrier* extra_memory_barrier PASS_CALLER_PARAM) {
     // Compute is only pending outside of render passes: opening one publishes it
     FlushPendingComputeBarrier();
-    return EndRenderPass(extra_src_stages, extra_memory_barrier);
+    return EndRenderPass(extra_src_stages, extra_memory_barrier PASS_CALLER);
 }
 
 void Scheduler::FlushPendingComputeBarrier() {
@@ -252,7 +282,7 @@ bool Scheduler::UpdateRescaling(bool is_rescaling) {
     return true;
 }
 
-bool Scheduler::UpdateGraphicsPushConstants(VkPipelineLayout layout, const void* data, u32 size) {
+bool Scheduler::UpdateGraphicsPushConstants(VkPipelineLayout layout, const void* data, uint32_t size) {
     ASSERT(size <= state.push_constants_data.size());
     if (state.push_constants_layout == layout && state.push_constants_size >= size &&
         std::memcmp(state.push_constants_data.data(), data, size) == 0) {
@@ -286,7 +316,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
         pending_chunks.fetch_add(1, std::memory_order_seq_cst);
         pending_chunks.notify_all();
     }};
-    u32 quick_idles = 0;
+    uint32_t quick_idles = 0;
 
     while (!stop_token.stop_requested()) {
         std::unique_ptr<CommandChunk> work;
@@ -318,6 +348,7 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
             // the queue lock goes out of scope. This allows us to force execution
             // to complete in the next step.
             std::exchange(lk, std::unique_lock{execution_mutex});
+            const Common::LockOrder::Role role{this, Common::LockOrder::Recorder};
 
 #if defined(__ANDROID__) && defined(NXEMU_ENABLE_ANDROID_ADPF)
             frame_budget = work->frame_budget;
@@ -349,22 +380,17 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
         }
 #endif
 
-        {
-            std::scoped_lock rl{reserve_mutex};
-
-            // Recycle the chunk back to the reserve.
-            chunk_reserve.emplace_back(std::move(work));
-        }
+        chunk_reserve.Give(std::move(work));
     }
 }
 
-void Scheduler::WaitForChunks(std::stop_token stop_token, u32& quick_idles) {
+void Scheduler::WaitForChunks(std::stop_token stop_token, uint32_t& quick_idles) {
     const std::chrono::steady_clock::time_point idle_start = std::chrono::steady_clock::now();
     bool found = false;
     // Spin when at least half of the last 8 idle periods were shorter than the window
     if (WorkerSpinWindow.count() != 0 && std::popcount(quick_idles & 0xFF) >= 4) {
         const std::chrono::steady_clock::time_point spin_end = idle_start + WorkerSpinWindow;
-        u32 iterations = 0;
+        uint32_t iterations = 0;
         while (!(found = pending_chunks.load(std::memory_order_acquire) != 0) &&
                !stop_token.stop_requested()) {
             // pause on x86, yield on ARM64: no system call, the worker keeps its priority
@@ -426,7 +452,7 @@ void Scheduler::OpenWorkerUploadBuffer() {
     upload_cmdbuf_open = true;
 }
 
-u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
+uint64_t Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
                                std::optional<std::chrono::nanoseconds> frame_budget) {
     if (has_pending_compute) {
         FlushPendingComputeBarrier();
@@ -437,7 +463,7 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
     EndPendingOperations();
     InvalidateState();
 
-    const u64 signal_value = master_semaphore->NextTick();
+    const uint64_t signal_value = master_semaphore->NextTick();
     // Does not open the upload command buffer: it is submitted only when a command used it
     auto submit = [signal_semaphore, wait_semaphore, signal_value,
                    this](vk::CommandBuffer cmdbuf, vk::CommandBuffer) {
@@ -487,31 +513,12 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
     return signal_value;
 }
 
-void Scheduler::MarkBufferWrite(VkBuffer buffer) {
-    // Past this many buffers, searching them costs more than what reordering commands saves
-    static constexpr size_t MAX_WRITTEN_BUFFERS = 64;
-    if (buffer == VK_NULL_HANDLE || IsBufferWritten(buffer)) {
-        return;
-    }
-    if (written_buffers.size() == MAX_WRITTEN_BUFFERS) {
-        all_buffers_written = true;
-        return;
-    }
-    written_buffers.push_back(buffer);
-}
-
-bool Scheduler::IsBufferWritten(VkBuffer buffer) const noexcept {
-    return all_buffers_written ||
-           std::ranges::find(written_buffers, buffer) != written_buffers.end();
-}
-
 void Scheduler::AllocateNewContext() {
     ++record_epoch;
     if (std::exchange(execution_idle_after_submit, false)) {
         MarkExecutionIdle();
     }
-    written_buffers.clear();
-    all_buffers_written = false;
+    written_buffers.Clear();
     // Enable counters once again. These are disabled when a command buffer is finished.
     if (query_cache && videoSettings.resume_query_counters) {
         query_cache->NotifySegment(true);
@@ -575,10 +582,13 @@ void Scheduler::EnsureUploadOrder(vk::CommandBuffer upload_cmdbuf, VkBuffer dst_
 }
 
 bool Scheduler::EndRenderPass(VkPipelineStageFlags extra_src_stages,
-                              const VkMemoryBarrier* extra_memory_barrier) {
+                              const VkMemoryBarrier* extra_memory_barrier PASS_CALLER_PARAM) {
     if (!state.renderpass) {
         return false;
     }
+#ifdef NXEMU_VK_PASS_PROFILE
+    pass_counters.End(caller, pass_color_mask, pass_has_depth);
+#endif
     state.push_constants_layout = nullptr;
     state.push_constants_size = 0;
     if (query_cache) {
@@ -639,15 +649,6 @@ bool Scheduler::EndRenderPass(VkPipelineStageFlags extra_src_stages,
 }
 
 void Scheduler::AcquireNewChunk() {
-    std::scoped_lock rl{reserve_mutex};
-
-    if (chunk_reserve.empty()) {
-        // If we don't have anything reserved, we need to make a new chunk.
-        chunk = std::make_unique<CommandChunk>();
-    } else {
-        // Otherwise, we can just take from the reserve.
-        chunk = std::move(chunk_reserve.back());
-        chunk_reserve.pop_back();
-    }
+    chunk = chunk_reserve.Take();
 }
 } // namespace Vulkan

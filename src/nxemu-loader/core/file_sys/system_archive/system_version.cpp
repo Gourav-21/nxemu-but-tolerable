@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include "yuzu_common/logging/log.h"
 #include "core/file_sys/system_archive/system_version.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/hle/api_version.h"
+#include "module_common/log.h"
 
 namespace FileSys::SystemArchive {
 
@@ -16,7 +16,7 @@ VirtualDir SystemVersion() {
     LOG_WARNING(Common_Filesystem, "called - Using hardcoded firmware version '{}'",
                 GetLongDisplayVersion());
 
-    VirtualFile file = std::make_shared<VectorVfsFile>(std::vector<u8>(0x100), "file");
+    VirtualFile file = std::make_shared<VectorVfsFile>(std::vector<uint8_t>(0x100), "file");
     file->WriteObject(HLE::ApiVersion::HOS_VERSION_MAJOR, 0);
     file->WriteObject(HLE::ApiVersion::HOS_VERSION_MINOR, 1);
     file->WriteObject(HLE::ApiVersion::HOS_VERSION_MICRO, 2);

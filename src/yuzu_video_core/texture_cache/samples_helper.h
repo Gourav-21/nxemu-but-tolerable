@@ -6,8 +6,8 @@
 #include <atomic>
 #include <utility>
 
-#include "yuzu_common/logging/log.h"
-#include "yuzu_common/assert_format.h"
+#include "module_common/assert_format.h"
+#include "module_common/log.h"
 #include "yuzu_video_core/textures/texture.h"
 
 namespace VideoCommon {
@@ -100,7 +100,7 @@ namespace VideoCommon {
 // A shader that only queries a texture is translated for the sample count of the texture bound
 // then (TextureDescriptor::samples_from_binding). Pipelines are not keyed on it: report, once,
 // a later binding that differs, so a game that needs it is known.
-inline void CheckQueriedTextureSamples(bool translated_multisample, u32 bound_samples) {
+inline void CheckQueriedTextureSamples(bool translated_multisample, uint32_t bound_samples) {
     if (translated_multisample == (bound_samples > 1)) {
         return;
     }

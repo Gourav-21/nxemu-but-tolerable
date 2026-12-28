@@ -456,6 +456,24 @@ msgid "What decodes the videos of games."
 msgstr "解码游戏视频。"
 
 #: src/nxemu/ui/assets/advanced_dialog.rml
+msgid "Graphics library"
+msgstr "图形库"
+
+#: src/nxemu/ui/assets/advanced_dialog.rml
+#: src/android/app/src/main/jni/ui/ui_settings_pages.cpp
+msgid "Find NVN functions"
+msgstr "查找 NVN 函数"
+
+#: src/nxemu/ui/assets/advanced_dialog.rml
+#: src/android/app/src/main/jni/ui/ui_settings_pages.cpp
+msgid "Looks for the functions of the game's graphics library when a game starts."
+msgstr "在游戏启动时查找游戏图形库中的函数。"
+
+#: src/nxemu/ui/assets/advanced_dialog.rml
+msgid "Should stay on. The log lists the functions when its filter has Loader:Debug."
+msgstr "应保持开启。日志筛选器包含 Loader:Debug 时，日志会列出这些函数。"
+
+#: src/nxemu/ui/assets/advanced_dialog.rml
 msgid "Threads and input"
 msgstr "线程与输入"
 
@@ -2429,6 +2447,18 @@ msgstr "导入着色器"
 #: src/nxemu/ui/views/loading_screen.cpp
 msgid "Compiling imported shaders"
 msgstr "编译导入的着色器"
+
+#: src/nxemu/ui/views/loading_screen.cpp
+msgid "Looking for shaders in the game"
+msgstr "正在游戏中查找着色器"
+
+#: src/nxemu/ui/views/loading_screen.cpp
+msgid "Compiling the game's shaders"
+msgstr "正在编译游戏的着色器"
+
+#: src/nxemu/ui/views/loading_screen.cpp
+msgid "Compiling shaders"
+msgstr "正在编译着色器"
 
 #: src/nxemu/ui/views/loading_screen.cpp
 #: src/nxemu/ui/views/main_window.cpp

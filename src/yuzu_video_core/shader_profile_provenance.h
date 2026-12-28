@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "module_common/log.h"
 #include "yuzu_video_core/shader_profile_context.h"
 #include "yuzu_video_core/shader_profile_export.h"
 #include "yuzu_video_core/shader_profile.h"
@@ -12,7 +13,7 @@
 #endif
 
 namespace VideoCommon::ShaderProfile {
-inline JsonValue ContentProvenance(u64 title, const std::string & base, const std::string & update,
+inline JsonValue ContentProvenance(uint64_t title, const std::string & base, const std::string & update,
                                   const std::string & base_version, const std::string & update_version,
                                   bool available, bool enabled) {
     if (base.empty() || enabled != !update.empty() || (enabled && !available) ||
@@ -61,7 +62,7 @@ inline JsonValue ReadVersionFile(const std::filesystem::path & path) {
         throw std::runtime_error("Invalid captured version metadata");
     return value;
 }
-inline JsonValue RecordedProvenance(const std::filesystem::path & cache, std::string_view context, u64 title) {
+inline JsonValue RecordedProvenance(const std::filesystem::path & cache, std::string_view context, uint64_t title) {
     if (!ValidContext(context)) return {};
     const std::filesystem::path directory = FindVersionDirectory(cache, context);
     if (directory.empty()) return {};
@@ -78,7 +79,7 @@ inline JsonValue RecordedProvenance(const std::filesystem::path & cache, std::st
 }
 // A version known only from an imported file, which gives just its version numbers.
 // It has no programs to verify: the numbers name it and go into its exports.
-inline JsonValue ImportedVersion(u64 title, std::string_view context, const std::string & base, const std::string & update) {
+inline JsonValue ImportedVersion(uint64_t title, std::string_view context, const std::string & base, const std::string & update) {
     if (!ValidContext(context) || (base.empty() && update.empty()) ||
         !ValidProfileText(base, MaxVersionText) || !ValidProfileText(update, MaxVersionText))
         return {};
@@ -96,7 +97,7 @@ inline std::filesystem::path ImportedVersionPath(const std::filesystem::path & d
     return directory / "imported-version.json";
 }
 // What is known of a version: its recorded provenance, else the numbers of an import.
-inline JsonValue VersionProvenance(const std::filesystem::path & cache, std::string_view context, u64 title) {
+inline JsonValue VersionProvenance(const std::filesystem::path & cache, std::string_view context, uint64_t title) {
     if (!ValidContext(context)) return {};
     if (JsonValue recorded = RecordedProvenance(cache, context, title); !recorded.isNull()) return recorded;
     const std::filesystem::path directory = FindVersionDirectory(cache, context);
@@ -135,6 +136,21 @@ inline void SaveImportedVersion(const std::filesystem::path & cache, const JsonV
         !directory.empty() && std::filesystem::exists(directory / "version.json"))
         return;
     PublishVersionFile(ImportedVersionPath(VersionDirectory(cache, context, ShortVersionLabel(value))), value);
+}
+// Other versions of an imported file get only the numbers it gives: they name the version and its
+// exports. decoded is the file, entries what it holds for each version.
+template <typename Entries>
+void SaveImportedVersions(const std::filesystem::path & cache, uint64_t title, const JsonValue & decoded, const Entries & entries, std::string_view current_context) {
+    for (const auto & [context, unused] : entries) {
+        if (context == current_context || !decoded["versions"].isMember(context)) continue;
+        const JsonValue & numbers = decoded["versions"][context];
+        try {
+            if (const JsonValue version = ImportedVersion(title, context, numbers["base"].asString(), numbers["update"].asString()); !version.isNull())
+                SaveImportedVersion(cache, version);
+        } catch (const std::exception & error) {
+            LOG_WARNING(HW_GPU, "Imported version not named: {}", error.what());
+        }
+    }
 }
 inline std::string RecordedVersionLabel(const JsonValue & provenance) {
     if (provenance.isNull()) return "Recorded version metadata unavailable";

@@ -6,7 +6,6 @@
 #include <boost/container/small_vector.hpp>
 
 #include "frontend/framebuffer_layout.h"
-#include "yuzu_video_core/fsr.h"
 #include "yuzu_video_core/fsr_diagnostics.h"
 #include "yuzu_video_core/framebuffer_config.h"
 #include "yuzu_video_core/host_shaders/vulkan_present_vert_spv.h"
@@ -17,9 +16,9 @@
 #include "yuzu_video_core/host_shaders/vulkan_present_rcas_fp16_frag_spv.h"
 #include "yuzu_video_core/host_shaders/vulkan_present_rcas_fp32_frag_spv.h"
 #include "yuzu_video_core/present.h"
+#include "yuzu_video_core/present_push_constants.h"
 #include "yuzu_video_core/present_sharpening.h"
 #include "yuzu_video_core/renderer_vulkan/present/layer.h"
-#include "yuzu_video_core/renderer_vulkan/present/present_push_constants.h"
 #include "yuzu_video_core/renderer_vulkan/present/util.h"
 #include "yuzu_video_core/renderer_vulkan/present/window_adapt_pass.h"
 #include "yuzu_video_core/renderer_vulkan/vk_present_manager.h"
@@ -29,6 +28,7 @@
 #include "video_settings.h"
 
 namespace Vulkan {
+using VideoCore::PresentPushConstants;
 
 WindowAdaptPass::WindowAdaptPass(const Device& device_, VkFormat frame_format,
                                  vk::Sampler&& sampler_, vk::ShaderModule&& fragment_shader_,
@@ -76,12 +76,6 @@ void WindowAdaptPass::Draw(RasterizerVulkan& rasterizer, Scheduler& scheduler, s
     // deferred command so it stays alive without six vector allocations/copies.
     boost::container::small_vector<PreparedLayer, 1> prepared(layer_count);
 
-    std::array<u32, 4> rcas_constants{};
-    if (use_rcas || sharpening == PresentSharpening::Rcas) {
-        ::FSR::FsrRcasConFromStrength(rcas_constants.data(),
-                          SharpeningStrength::FromLegacyRcas(VideoCore::fsr_frame_state.sharpness_stored));
-    }
-
     std::list<Layer>::iterator layer_it = layers.begin();
     for (size_t i = 0; i < layer_count; i++) {
         switch (configs[i].blending) {
@@ -102,9 +96,7 @@ void WindowAdaptPass::Draw(RasterizerVulkan& rasterizer, Scheduler& scheduler, s
             requested_filter, sharpening, image_index, configs[i], layout);
         const bool sharpen_only = effective.mode != PresentScaleMode::Upscale &&
                                   sharpening != PresentSharpening::None;
-        const ScalingFilter final_filter = sharpen_only
-            ? (sharpening == PresentSharpening::Cas ? ScalingFilter::CasBilinear : ScalingFilter::Fsr)
-            : effective.filter;
+        const ScalingFilter final_filter = ResolvePresentFilter(effective, sharpening);
         FallbackPipelines* fallback = final_filter == ScalingFilter::Area ? &area_fallback
             : final_filter == ScalingFilter::Bilinear ? &bilinear_fallback
             : sharpen_only && sharpening == PresentSharpening::Cas ? &cas_fallback
@@ -118,20 +110,20 @@ void WindowAdaptPass::Draw(RasterizerVulkan& rasterizer, Scheduler& scheduler, s
             }
         }
         if ((use_rcas && !fallback) || fallback == &rcas_fallback) {
-            std::copy(rcas_constants.begin(), rcas_constants.end(),
-                      prepared[i].constants.filter_constants.begin());
+            VideoCore::SetRcasConstants(prepared[i].constants, SharpeningStrength::FromLegacyRcas(
+                VideoCore::fsr_frame_state.sharpness_stored));
         }
         if ((use_cas && !fallback) || fallback == &cas_fallback) {
-            prepared[i].constants.filter_constants[0] = std::bit_cast<u32>(
-                SharpeningStrength::FromPercent(VideoCore::fsr_frame_state.cas_strength).CasUniform());
+            VideoCore::SetCasConstants(prepared[i].constants, SharpeningStrength::FromPercent(
+                VideoCore::fsr_frame_state.cas_strength));
         }
         layer_it++;
     }
 
     scheduler.Record([=, prepared = std::move(prepared)](vk::CommandBuffer cmdbuf) {
-        const f32 bg_red = videoSettings.bg_red / 255.0f;
-        const f32 bg_green = videoSettings.bg_green / 255.0f;
-        const f32 bg_blue = videoSettings.bg_blue / 255.0f;
+        const float bg_red = videoSettings.bg_red / 255.0f;
+        const float bg_green = videoSettings.bg_green / 255.0f;
+        const float bg_blue = videoSettings.bg_blue / 255.0f;
         const VkClearAttachment clear_attachment{
             .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
             .colorAttachment = 0,

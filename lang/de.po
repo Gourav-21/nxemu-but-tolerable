@@ -456,6 +456,24 @@ msgid "What decodes the videos of games."
 msgstr "Was die Videos der Spiele dekodiert."
 
 #: src/nxemu/ui/assets/advanced_dialog.rml
+msgid "Graphics library"
+msgstr "Grafikbibliothek"
+
+#: src/nxemu/ui/assets/advanced_dialog.rml
+#: src/android/app/src/main/jni/ui/ui_settings_pages.cpp
+msgid "Find NVN functions"
+msgstr "NVN-Funktionen suchen"
+
+#: src/nxemu/ui/assets/advanced_dialog.rml
+#: src/android/app/src/main/jni/ui/ui_settings_pages.cpp
+msgid "Looks for the functions of the game's graphics library when a game starts."
+msgstr "Sucht beim Spielstart nach den Funktionen der Grafikbibliothek des Spiels."
+
+#: src/nxemu/ui/assets/advanced_dialog.rml
+msgid "Should stay on. The log lists the functions when its filter has Loader:Debug."
+msgstr "Sollte eingeschaltet bleiben. Das Protokoll führt die Funktionen auf, wenn sein Filter Loader:Debug enthält."
+
+#: src/nxemu/ui/assets/advanced_dialog.rml
 msgid "Threads and input"
 msgstr "Threads und Eingabe"
 
@@ -2437,6 +2455,18 @@ msgstr "Shader werden importiert"
 #: src/nxemu/ui/views/loading_screen.cpp
 msgid "Compiling imported shaders"
 msgstr "Importierte Shader werden kompiliert"
+
+#: src/nxemu/ui/views/loading_screen.cpp
+msgid "Looking for shaders in the game"
+msgstr "Shader im Spiel werden gesucht"
+
+#: src/nxemu/ui/views/loading_screen.cpp
+msgid "Compiling the game's shaders"
+msgstr "Shader des Spiels werden kompiliert"
+
+#: src/nxemu/ui/views/loading_screen.cpp
+msgid "Compiling shaders"
+msgstr "Shader werden kompiliert"
 
 #: src/nxemu/ui/views/loading_screen.cpp
 #: src/nxemu/ui/views/main_window.cpp

@@ -64,7 +64,7 @@ private:
 
 struct IndirectBranch {
     Block* block;
-    u32 address;
+    uint32_t address;
 };
 
 struct Block : boost::intrusive::set_base_hook<
@@ -86,7 +86,7 @@ struct Block : boost::intrusive::set_base_hook<
     FunctionId function_call{};
     Block* return_block{};
     IR::Reg branch_reg{};
-    s32 branch_offset{};
+    int32_t branch_offset{};
     std::vector<IndirectBranch> indirect_branches;
 };
 
@@ -100,6 +100,9 @@ struct Function {
     explicit Function(ObjectPool<Block>& block_pool, Location start_address);
 
     Location entrypoint;
+    /// Where the function starts. It isn't the first of blocks, which are in address order, when
+    /// the function branches to below its entry point.
+    Block* entry_block;
     boost::container::small_vector<Label, 16> labels;
     boost::intrusive::set<Block> blocks;
 };
@@ -162,6 +165,8 @@ private:
     ObjectPool<Block>& block_pool;
     boost::container::small_vector<Function, 1> functions;
     Location program_start;
+    /// The lowest instruction analyzed: below the program's start if it calls or branches there
+    Location lowest_read;
     bool exits_to_dispatcher{};
     Block* dispatch_block{};
 };

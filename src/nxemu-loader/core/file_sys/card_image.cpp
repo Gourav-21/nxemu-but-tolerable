@@ -14,8 +14,8 @@
 #include "core/file_sys/vfs/vfs_offset.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/loader/loader.h"
-#include "yuzu_common/logging/log.h"
 #include "common/asserts.h"
+#include "module_common/log.h"
 
 namespace FileSys
 {
@@ -202,7 +202,7 @@ std::vector<uint64_t> XCI::GetProgramTitleIDs() const
     return secure_partition->GetProgramTitleIDs();
 }
 
-u32 XCI::GetSystemUpdateVersion()
+uint32_t XCI::GetSystemUpdateVersion()
 {
     const VirtualDir update = GetPartition(XCIPartition::Update);
     if (update == nullptr)
@@ -357,7 +357,7 @@ LoaderResultStatus XCI::AddNCAFromPartition(XCIPartition part)
         }
         else
         {
-            const u16 error_id = static_cast<u16>(nca->GetStatus());
+            const uint16_t error_id = static_cast<uint16_t>(nca->GetStatus());
             LOG_CRITICAL(Loader, "Could not load NCA {}/{}, failed with error code {:04X} ({})",
                          partition_names[partition_index], nca->GetName(), error_id,
                          nca->GetStatus());
@@ -410,7 +410,7 @@ LoaderResultStatus XCI::TryReadHeader()
     return LoaderResultStatus::ErrorBadXCIHeader;
 }
 
-u8 XCI::GetFormatVersion()
+uint8_t XCI::GetFormatVersion()
 {
     return GetLogoPartition() == nullptr ? 0x1 : 0x2;
 }

@@ -15,9 +15,9 @@
 #include "core/file_sys/savedata_factory.h"
 #include "core/file_sys/vfs/backing_read_traffic.h"
 #include "core/file_sys/vfs/vfs.h"
+#include "module_common/log.h"
 #include "yuzu_common/fs/file.h"
 #include "yuzu_common/fs/fs_util.h"
-#include "yuzu_common/logging/log.h"
 
 namespace FileSys
 {
@@ -195,13 +195,13 @@ public:
         return true;
     }
 
-    std::size_t Read(u8 * data, std::size_t length, std::size_t offset) const override
+    std::size_t Read(uint8_t * data, std::size_t length, std::size_t offset) const override
     {
         std::scoped_lock lock(m_save->m_mutex);
         return m_save->Read(m_node, {data, length}, offset);
     }
 
-    std::size_t Write(const u8 * data, std::size_t length, std::size_t offset) override
+    std::size_t Write(const uint8_t * data, std::size_t length, std::size_t offset) override
     {
         std::scoped_lock lock(m_save->m_mutex);
         return m_save->Write(m_node, {data, length}, offset);

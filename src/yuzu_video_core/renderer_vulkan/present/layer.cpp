@@ -3,12 +3,12 @@
 
 #include <algorithm>
 #include <bit>
-#include "yuzu_video_core/area_sampling.h"
+#include "yuzu_video_core/address_types.h"
 #include "yuzu_video_core/renderer_vulkan/present/scale_capture.h"
 
 #include "yuzu_video_core/present.h"
+#include "yuzu_video_core/present_push_constants.h"
 #include "yuzu_video_core/present_sharpening.h"
-#include "yuzu_video_core/fsr.h"
 #include "yuzu_video_core/renderer_vulkan/vk_rasterizer.h"
 
 #include "video_settings.h"
@@ -20,12 +20,11 @@
 #include "yuzu_video_core/renderer_vulkan/present/intel_cmaa2.h"
 #endif
 #include "yuzu_video_core/renderer_vulkan/present/layer.h"
-#include "yuzu_video_core/renderer_vulkan/present/present_push_constants.h"
+#include "module_common/assert_format.h"
 #include "yuzu_video_core/renderer_vulkan/present/smaa.h"
 #include "yuzu_video_core/renderer_vulkan/present/util.h"
 #include "yuzu_video_core/renderer_vulkan/vk_blit_screen.h"
 #include "yuzu_video_core/textures/decoders.h"
-#include "yuzu_common/assert_format.h"
 
 namespace Vulkan {
 
@@ -37,13 +36,14 @@ bool SupportsCatmullIntermediate(const Device& device) {
     return (device.GetPhysical().GetFormatProperties(VK_FORMAT_R16G16B16A16_UNORM).optimalTilingFeatures & required) == required;
 }
 
-u32 GetBytesPerPixel(const Tegra::FramebufferConfig& framebuffer) {
+uint32_t GetBytesPerPixel(const Tegra::FramebufferConfig& framebuffer) {
     using namespace VideoCore::Surface;
     return BytesPerBlock(PixelFormatFromGPUPixelFormat(framebuffer.pixel_format));
 }
 
 std::size_t GetSizeInBytes(const Tegra::FramebufferConfig& framebuffer) {
-    return static_cast<std::size_t>(framebuffer.stride) *
+    // The upload writes rows of the image's width, even when the guest gives a smaller stride
+    return static_cast<std::size_t>(std::max(framebuffer.stride, framebuffer.width)) *
            static_cast<std::size_t>(framebuffer.height) * GetBytesPerPixel(framebuffer);
 }
 
@@ -58,7 +58,7 @@ VkFormat GetFormat(const Tegra::FramebufferConfig& framebuffer) {
         return VK_FORMAT_B8G8R8A8_UNORM;
     default:
         UNIMPLEMENTED_MSG("Unknown framebuffer pixel format: {}",
-                          static_cast<u32>(framebuffer.pixel_format));
+                          static_cast<uint32_t>(framebuffer.pixel_format));
         return VK_FORMAT_A8B8G8R8_UNORM_PACK32;
     }
 }
@@ -80,20 +80,20 @@ Layer::~Layer() {
     ReleaseRawImages();
 }
 
-PresentScaleSelection Layer::ConfigureDraw(PresentPushConstants* out_push_constants,
+PresentScaleSelection Layer::ConfigureDraw(VideoCore::PresentPushConstants* out_push_constants,
                           VkDescriptorSet* out_descriptor_set, RasterizerVulkan& rasterizer,
                           VkSampler sampler, VkSampler bilinear_sampler, VkSampler area_sampler, ScalingFilter requested_filter, PresentSharpening sharpening, size_t image_index,
                           const Tegra::FramebufferConfig& framebuffer,
                           const Layout::FramebufferLayout& layout) {
     const std::optional<FramebufferTextureInfo> texture_info = rasterizer.AccelerateDisplay(
         framebuffer, framebuffer.address + framebuffer.offset, framebuffer.stride);
-    const u32 texture_width = texture_info ? texture_info->width : framebuffer.width;
-    const u32 texture_height = texture_info ? texture_info->height : framebuffer.height;
-    const u32 scaled_width = texture_info ? texture_info->scaled_width : texture_width;
-    const u32 scaled_height = texture_info ? texture_info->scaled_height : texture_height;
+    const uint32_t texture_width = texture_info ? texture_info->width : framebuffer.width;
+    const uint32_t texture_height = texture_info ? texture_info->height : framebuffer.height;
+    const uint32_t scaled_width = texture_info ? texture_info->scaled_width : texture_width;
+    const uint32_t scaled_height = texture_info ? texture_info->scaled_height : texture_height;
     const bool use_accelerated = texture_info.has_value();
 
-    RefreshResources(framebuffer);
+    RefreshResources(framebuffer, !use_accelerated);
     SetAntiAliasPass({scaled_width, scaled_height});
 
     // Finish any pending renderpass
@@ -138,27 +138,12 @@ PresentScaleSelection Layer::ConfigureDraw(PresentPushConstants* out_push_consta
         sampler = scaling_filter == ScalingFilter::Area ? area_sampler : bilinear_sampler;
     }
     if (scaling_filter == ScalingFilter::Area) {
-        const std::array<float, 4> area{
-            std::abs(crop_rect.right - crop_rect.left) * scaled_width / layout.screen.GetWidth(),
-            std::abs(crop_rect.bottom - crop_rect.top) * scaled_height / layout.screen.GetHeight(),
-            1.0f / scaled_width, 1.0f / scaled_height};
-        for (size_t i = 0; i < area.size(); ++i)
-            out_push_constants->filter_constants[i] = std::bit_cast<u32>(area[i]);
-        out_push_constants->filter_constants[4] = VideoCore::AreaSamplingGrid(scaled_width, scaled_height,
-            crop_rect.left, crop_rect.top, crop_rect.right, crop_rect.bottom,
-            layout.screen.GetWidth(), layout.screen.GetHeight());
+        VideoCore::SetAreaConstants(*out_push_constants, scaled_width, scaled_height, crop_rect,
+                                    layout.screen.GetWidth(), layout.screen.GetHeight());
     }
-    // Sharpen the reduced image, never the original high-resolution texels.
-    // Bilinear+CAS already reconstructs its output-pixel cross in one pass.
-    // Area is evaluated once per output pixel; RCAS needs texelFetch on an
-    // actual output-sized image. Keep both cached passes alive across toggles.
-    const bool rcas_phase_copy = selection.mode == PresentScaleMode::Native &&
-        sharpening == PresentSharpening::Rcas && layout.screen.GetWidth() &&
-        layout.screen.GetHeight() && !IsPresentCropTexelAligned(scaled_width, scaled_height, crop_rect);
-    const bool precompute_downscale = rcas_phase_copy || (selection.mode == PresentScaleMode::Downscale &&
-        sharpening != PresentSharpening::None &&
-        (scaling_filter == ScalingFilter::Area || sharpening == PresentSharpening::Rcas));
-    if (precompute_downscale) {
+    // Keep both cached passes alive across toggles.
+    if (layout.screen.GetWidth() && layout.screen.GetHeight() &&
+        NeedsPresentDownscalePass(selection, sharpening, scaled_width, scaled_height, crop_rect)) {
         std::unique_ptr<CatmullPass>& pass = downscale_passes[scaling_filter == ScalingFilter::Area ? 1 : 0];
         if (!pass) {
             pass = std::make_unique<CatmullPass>(device, memory_allocator, image_count,
@@ -177,7 +162,7 @@ PresentScaleSelection Layer::ConfigureDraw(PresentPushConstants* out_push_consta
     // High CAS strength amplifies tiny reconstruction-rounding differences; keep it fused.
     const bool precompute_catmull = catmull_cas && supports_catmull_intermediate &&
         videoSettings.cas_sharpening_slider <= 66 &&
-        u64(layout.screen.GetWidth()) * layout.screen.GetHeight() >= 1024U * 1024U &&
+        uint64_t(layout.screen.GetWidth()) * layout.screen.GetHeight() >= 1024U * 1024U &&
         layout.screen.GetWidth() <= max_image_dimension - 2 &&
         layout.screen.GetHeight() <= max_image_dimension - 2 &&
         !CanUseNativeRcas(scaled_width, scaled_height, crop_rect,
@@ -208,31 +193,20 @@ PresentScaleSelection Layer::ConfigureDraw(PresentPushConstants* out_push_consta
         crop_rect = {0, 0, 1, 1};
     }
 
-    SetMatrixData(*out_push_constants, layout);
-    SetVertexData(*out_push_constants, layout, crop_rect);
+    VideoCore::SetPresentRect(*out_push_constants, layout.width, layout.height, layout.screen,
+                              Tegra::ScreenTexCoords(crop_rect, framebuffer.transform_flags));
     if (scaling_filter == ScalingFilter::CatmullRom || scaling_filter == ScalingFilter::CasCatmullRom ||
         scaling_filter == ScalingFilter::CatmullRomFast || scaling_filter == ScalingFilter::CasCatmullRomFast) {
-        out_push_constants->filter_constants[1] = CanUseNativeRcas(scaled_width, scaled_height,
-            crop_rect, layout.screen.GetWidth(), layout.screen.GetHeight()) ? 1U : 0U;
-        if (scaling_filter == ScalingFilter::CatmullRomFast || scaling_filter == ScalingFilter::CasCatmullRomFast)
-            out_push_constants->filter_constants[1] |= 2U;
+        VideoCore::SetCatmullRomConstants(*out_push_constants, scaling_filter, scaled_width,
+                                          scaled_height, crop_rect, layout.screen.GetWidth(),
+                                          layout.screen.GetHeight());
     }
 
     if (precompute_catmull) out_push_constants->filter_constants[1] |= 4U;
 
     if (scaling_filter == ScalingFilter::FsrEasu && !skip_easu) {
-        std::array<u32, 16> easu_constants{};
-        const float input_width = static_cast<float>(scaled_width);
-        const float input_height = static_cast<float>(scaled_height);
-        const float viewport_width = (crop_rect.right - crop_rect.left) * input_width;
-        const float viewport_height = (crop_rect.bottom - crop_rect.top) * input_height;
-        ::FSR::FsrEasuConOffset(easu_constants.data(), easu_constants.data() + 4,
-                                easu_constants.data() + 8, easu_constants.data() + 12,
-                                viewport_width, viewport_height, input_width, input_height,
-                                static_cast<float>(layout.screen.GetWidth()),
-                                static_cast<float>(layout.screen.GetHeight()),
-                                crop_rect.left * input_width, crop_rect.top * input_height);
-        std::copy_n(easu_constants.begin(), 12, out_push_constants->filter_constants.begin());
+        VideoCore::SetEasuConstants(*out_push_constants, scaled_width, scaled_height, crop_rect,
+                                    layout.screen.GetWidth(), layout.screen.GetHeight());
     }
 
     UpdateDescriptorSet(source_image_view, sampler, image_index);
@@ -282,18 +256,27 @@ void Layer::CreateFSR(VkExtent2D output_size, bool easu_only) {
     fsr = std::make_unique<FSR>(device, memory_allocator, image_count, output_size, easu_only);
 }
 
-void Layer::RefreshResources(const Tegra::FramebufferConfig& framebuffer) {
+void Layer::RefreshResources(const Tegra::FramebufferConfig& framebuffer, bool needs_upload) {
     if (framebuffer.width == raw_width && framebuffer.height == raw_height &&
         framebuffer.pixel_format == pixel_format && !raw_images.empty()) {
+        // The staging buffer is sized from stride * height, only an upload uses it
+        if (needs_upload && framebuffer.stride != raw_stride) {
+            for (const uint64_t tick : resource_ticks) {
+                scheduler.Wait(tick);
+            }
+            raw_stride = framebuffer.stride;
+            CreateStagingBuffer(framebuffer);
+        }
         return;
     }
 
-    for (const u64 tick : resource_ticks) {
+    for (const uint64_t tick : resource_ticks) {
         scheduler.Wait(tick);
     }
 
     raw_width = framebuffer.width;
     raw_height = framebuffer.height;
+    raw_stride = framebuffer.stride;
     pixel_format = framebuffer.pixel_format;
     ReleaseRawImages();
     CreateStagingBuffer(framebuffer);
@@ -313,7 +296,7 @@ void Layer::SetAntiAliasPass(VkExtent2D source_extent) {
     anti_alias_extent = source_extent;
 
     // All slots may still reference the old pass, including recorded commands.
-    for (const u64 tick : resource_ticks) {
+    for (const uint64_t tick : resource_ticks) {
         scheduler.Wait(tick);
     }
 
@@ -343,40 +326,20 @@ void Layer::SetAntiAliasPass(VkExtent2D source_extent) {
 }
 
 void Layer::ReleaseRawImages() {
-    for (const u64 tick : resource_ticks) {
+    for (const uint64_t tick : resource_ticks) {
         scheduler.Wait(tick);
     }
     raw_images.clear();
     buffer.reset();
 }
 
-u64 Layer::CalculateBufferSize(const Tegra::FramebufferConfig& framebuffer) const {
+uint64_t Layer::CalculateBufferSize(const Tegra::FramebufferConfig& framebuffer) const {
     return GetSizeInBytes(framebuffer) * image_count;
 }
 
-u64 Layer::GetRawImageOffset(const Tegra::FramebufferConfig& framebuffer,
+uint64_t Layer::GetRawImageOffset(const Tegra::FramebufferConfig& framebuffer,
                              size_t image_index) const {
     return GetSizeInBytes(framebuffer) * image_index;
-}
-
-void Layer::SetMatrixData(PresentPushConstants& data,
-                          const Layout::FramebufferLayout& layout) const {
-    data.transform =
-        MakeOrthographicTransform(static_cast<f32>(layout.width), static_cast<f32>(layout.height));
-}
-
-void Layer::SetVertexData(PresentPushConstants& data, const Layout::FramebufferLayout& layout,
-                          const Common::Rectangle<f32>& crop) const {
-    const Common::Rectangle<u32>& screen = layout.screen;
-    const f32 x = static_cast<f32>(screen.left);
-    const f32 y = static_cast<f32>(screen.top);
-    const f32 w = static_cast<f32>(screen.GetWidth());
-    const f32 h = static_cast<f32>(screen.GetHeight());
-
-    data.vertices[0] = ScreenRectVertex(x, y, crop.left, crop.top);
-    data.vertices[1] = ScreenRectVertex(x + w, y, crop.right, crop.top);
-    data.vertices[2] = ScreenRectVertex(x, y + h, crop.left, crop.bottom);
-    data.vertices[3] = ScreenRectVertex(x + w, y + h, crop.right, crop.bottom);
 }
 
 void Layer::UpdateDescriptorSet(VkImageView image_view, VkSampler sampler, size_t image_index) {
@@ -403,18 +366,18 @@ void Layer::UpdateDescriptorSet(VkImageView image_view, VkSampler sampler, size_
 }
 
 void Layer::UpdateRawImage(const Tegra::FramebufferConfig& framebuffer, size_t image_index) {
-    const std::span<u8> mapped_span = buffer.Mapped();
+    const std::span<uint8_t> mapped_span = buffer.Mapped();
 
-    const u64 image_offset = GetRawImageOffset(framebuffer, image_index);
+    const uint64_t image_offset = GetRawImageOffset(framebuffer, image_index);
 
     const DAddr framebuffer_addr = framebuffer.address + framebuffer.offset;
-    const u8* const host_ptr = device_memory.GetPointer<u8>(framebuffer_addr);
+    const uint8_t* const host_ptr = device_memory.GetPointer<uint8_t>(framebuffer_addr);
 
     // TODO(Rodrigo): Read this from HLE
-    constexpr u32 block_height_log2 = 4;
-    const u32 bytes_per_pixel = GetBytesPerPixel(framebuffer);
-    const u64 linear_size{GetSizeInBytes(framebuffer)};
-    const u64 tiled_size{Tegra::Texture::CalculateSize(
+    constexpr uint32_t block_height_log2 = 4;
+    const uint32_t bytes_per_pixel = GetBytesPerPixel(framebuffer);
+    const uint64_t linear_size{GetSizeInBytes(framebuffer)};
+    const uint64_t tiled_size{Tegra::Texture::CalculateSize(
         true, bytes_per_pixel, framebuffer.stride, framebuffer.height, 1, block_height_log2, 0)};
     if (host_ptr) {
         Tegra::Texture::UnswizzleTexture(

@@ -114,7 +114,7 @@ target_compile_definitions(nxemu-input PRIVATE
 
 target_link_libraries(nxemu-input PRIVATE
     yuzu_common
-    yuzu_module_setup
+    module_common
     common
     fmt::fmt
 )
@@ -149,3 +149,4 @@ endif()
 set_property(TARGET nxemu-input PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 nxemu_set_module_output(nxemu-input input)
+nxemu_check_format(nxemu-input)

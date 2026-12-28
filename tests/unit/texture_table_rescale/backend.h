@@ -4,6 +4,7 @@
 // A backend without a GPU for the production texture cache. Images keep the two storages the
 // Vulkan and Metal ones switch between when they are rescaled, and views remember theirs.
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <span>
@@ -22,6 +23,7 @@
     ((condition) ? static_cast<void>(0) : FailDebugAssert(#condition, __FILE__, __LINE__))
 
 #include "nxemu-video/video_settings.h"
+#include "yuzu_video_core/address_types.h"
 #include "yuzu_video_core/engines/kepler_compute.h"
 #include "yuzu_video_core/engines/maxwell_3d.h"
 #include "yuzu_video_core/texture_cache/texture_cache.h"
@@ -31,18 +33,20 @@ namespace TestBackend {
 using VideoCommon::ImageFlagBits;
 
 struct AsyncBuffer {
-    std::span<u8> mapped_span;
+    std::span<uint8_t> mapped_span;
+    size_t offset{};
 };
 
 struct Image;
 
 struct Runtime {
-    std::vector<u8> staging;
+    std::vector<uint8_t> staging;
+    uint32_t max_image_dimension{16384};
 
-    u64 GetDeviceLocalMemory() const {
+    uint64_t GetDeviceLocalMemory() const {
         return 0;
     }
-    u64 GetDeviceMemoryUsage() const {
+    uint64_t GetDeviceMemoryUsage() const {
         return 0;
     }
     bool CanReportMemoryUsage() const {
@@ -63,6 +67,9 @@ struct Runtime {
     void TransitionImageLayout(Image&) {}
     void AccelerateImageUpload(Image&, const AsyncBuffer&,
                                std::span<const VideoCommon::SwizzleParameters>) {}
+    uint32_t MaxImageDimension() const {
+        return max_image_dimension;
+    }
     bool HasBrokenTextureViewFormats() const {
         return false;
     }
@@ -81,15 +88,21 @@ struct Runtime {
     template <typename Framebuffer, typename ImageView>
     void ConvertImage(Framebuffer*, ImageView&, ImageView&) {}
     void BarrierFeedbackLoop() {}
-    u64 AttachmentBarrierTick() const {
+    uint64_t AttachmentBarrierTick() const {
         return 0;
     }
 };
 
 struct Image : VideoCommon::ImageBase {
-    Image(Runtime&, const VideoCommon::ImageInfo& info_, GPUVAddr gpu_addr_, VAddr cpu_addr_)
+    Image(Runtime&, const VideoCommon::ImageInfo& info_, GPUVAddr gpu_addr_, DAddr cpu_addr_)
         : ImageBase(info_, gpu_addr_, cpu_addr_) {}
     explicit Image(const VideoCommon::NullImageParams& params) : ImageBase(params) {}
+
+    /// Rows of the last upload, and the end of the lowest one
+    static inline uint32_t uploaded_rows{};
+    static inline uint32_t last_uploaded_row{};
+    /// Texels between the rows of the last upload
+    static inline uint32_t uploaded_row_length{};
 
     bool IsRescaled() const {
         return True(flags & ImageFlagBits::Rescaled);
@@ -109,7 +122,16 @@ struct Image : VideoCommon::ImageBase {
         flags &= ~ImageFlagBits::Rescaled;
         return true;
     }
-    void UploadMemory(const AsyncBuffer&, std::span<const VideoCommon::BufferImageCopy>) {}
+    void UploadMemory(const AsyncBuffer&, std::span<const VideoCommon::BufferImageCopy> copies) {
+        uploaded_rows = 0;
+        last_uploaded_row = 0;
+        for (const VideoCommon::BufferImageCopy& copy : copies) {
+            const uint32_t end = static_cast<uint32_t>(copy.image_offset.y) + copy.image_extent.height;
+            uploaded_rows += copy.image_extent.height;
+            uploaded_row_length = copy.buffer_row_length;
+            last_uploaded_row = std::max(last_uploaded_row, end);
+        }
+    }
     void DownloadMemory(const AsyncBuffer&, std::span<const VideoCommon::BufferImageCopy>) {}
 };
 
@@ -144,7 +166,7 @@ struct Framebuffer {
 struct Params {
     static constexpr bool ENABLE_VALIDATION = true;
     static constexpr bool HAS_DEVICE_MEMORY_INFO = false;
-    static constexpr bool IMPLEMENTS_ASYNC_DOWNLOADS = false;
+    static constexpr bool IMPLEMENTS_ASYNC_DOWNLOADS = true;
 
     using Runtime = TestBackend::Runtime;
     using Image = TestBackend::Image;
@@ -153,7 +175,7 @@ struct Params {
     using Sampler = TestBackend::Sampler;
     using Framebuffer = TestBackend::Framebuffer;
     using AsyncBuffer = TestBackend::AsyncBuffer;
-    using BufferType = u64;
+    using BufferType = uint64_t;
 };
 
 using TextureCache = VideoCommon::TextureCache<Params>;

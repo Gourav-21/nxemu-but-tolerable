@@ -5,7 +5,7 @@
 #include <array>
 #include <string>
 
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 #include "yuzu_video_core/metal_common/metal_device.h"
 #include "yuzu_video_core/renderer_metal/mtl_blit_image.h"
 #include "yuzu_video_core/renderer_metal/mtl_render_pass_state.h"
@@ -16,16 +16,16 @@ namespace Metal {
 
 namespace {
 
-constexpr u32 BLIT_UNIFORM_INDEX = 1;
-constexpr u32 BLIT_TEXTURE_INDEX = 0;
-constexpr u32 BLIT_SAMPLER_INDEX = 0;
+constexpr uint32_t BLIT_UNIFORM_INDEX = 1;
+constexpr uint32_t BLIT_TEXTURE_INDEX = 0;
+constexpr uint32_t BLIT_SAMPLER_INDEX = 0;
 
 /// Source rectangle in normalised texture coordinates, pushed with setVertexBytes.
 struct BlitRect {
-    f32 left;
-    f32 top;
-    f32 right;
-    f32 bottom;
+    float left;
+    float top;
+    float right;
+    float bottom;
 };
 
 constexpr const char* BLIT_MSL = R"MSL(
@@ -318,6 +318,57 @@ kernel void pack_d24s8(device const float* depth [[buffer(0)]],
 }
 )MSL";
 
+// Draws for passes with multisampled stand-ins of 1x targets, one instance for each layer.
+// at = (first layer, level). The functions that load are named after the attachment they write.
+constexpr const char* MIXED_SAMPLES_MSL = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct VertexOut {
+    float4 position [[position]];
+    uint layer [[render_target_array_index]];
+};
+
+vertex VertexOut whole_vertex(uint vid [[vertex_id]], uint instance [[instance_id]]) {
+    const float2 positions[3] = { float2(-1.0, -3.0), float2(-1.0, 1.0), float2(3.0, 1.0) };
+    return VertexOut{float4(positions[vid], 0.0, 1.0), instance};
+}
+
+// Without [[sample_id]] a function runs once per pixel and writes all its samples.
+#define LOAD(N, T) \
+struct Out_##T##N { T##4 color [[color(N)]]; }; \
+fragment Out_##T##N load_2d_##T##N(VertexOut in [[stage_in]], \
+                                   texture2d<T> src [[texture(0)]], \
+                                   constant uint2& at [[buffer(0)]]) { \
+    return {src.read(uint2(in.position.xy), at.y)}; \
+} \
+fragment Out_##T##N load_array_##T##N(VertexOut in [[stage_in]], \
+                                      texture2d_array<T> src [[texture(0)]], \
+                                      constant uint2& at [[buffer(0)]]) { \
+    return {src.read(uint2(in.position.xy), at.x + in.layer, at.y)}; \
+} \
+fragment Out_##T##N load_3d_##T##N(VertexOut in [[stage_in]], \
+                                   texture3d<T> src [[texture(0)]], \
+                                   constant uint2& at [[buffer(0)]]) { \
+    return {src.read(uint3(uint2(in.position.xy), at.x + in.layer), at.y)}; \
+}
+#define LOAD_ALL(N) LOAD(N, float) LOAD(N, uint) LOAD(N, int)
+LOAD_ALL(0) LOAD_ALL(1) LOAD_ALL(2) LOAD_ALL(3) LOAD_ALL(4) LOAD_ALL(5) LOAD_ALL(6) LOAD_ALL(7)
+
+// There is no average of integers: keep the first sample.
+#define RESOLVE(T) \
+fragment T##4 resolve_2d_##T(VertexOut in [[stage_in]], \
+                             texture2d_ms<T> src [[texture(0)]]) { \
+    return src.read(uint2(in.position.xy), 0u); \
+} \
+fragment T##4 resolve_array_##T(VertexOut in [[stage_in]], \
+                                texture2d_ms_array<T> src [[texture(0)]], \
+                                constant uint2& at [[buffer(0)]]) { \
+    return src.read(uint2(in.position.xy), at.x + in.layer, 0u); \
+}
+RESOLVE(uint) RESOLVE(int)
+)MSL";
+
 enum class ColorFormatKind { Float, Uint, Sint };
 
 bool IsDepthFormat(MTL::PixelFormat format) noexcept {
@@ -421,8 +472,8 @@ BlitImageHelper::BlitImageHelper(const Device& device_, Scheduler& scheduler_)
 BlitImageHelper::~BlitImageHelper() = default;
 
 MTL::RenderPipelineState* BlitImageHelper::GetPipeline(MTL::PixelFormat format) {
-    const u32 key = static_cast<u32>(format);
-    if (const std::unordered_map<u32, Owned<MTL::RenderPipelineState>>::iterator it = pipelines.find(key); it != pipelines.end()) {
+    const uint32_t key = static_cast<uint32_t>(format);
+    if (const std::unordered_map<uint32_t, Owned<MTL::RenderPipelineState>>::iterator it = pipelines.find(key); it != pipelines.end()) {
         return it->second.get();
     }
     if (!library) {
@@ -447,15 +498,15 @@ MTL::RenderPipelineState* BlitImageHelper::GetPipeline(MTL::PixelFormat format) 
 
     if (!pipeline) {
         LOG_ERROR(Render_Metal, "Failed to create a blit pipeline for format {}: {}",
-                  static_cast<u32>(format), DescribeError(error));
+                  static_cast<uint32_t>(format), DescribeError(error));
         return nullptr;
     }
-    LOG_DEBUG(Render_Metal, "Built blit pipeline for format {}", static_cast<u32>(format));
+    LOG_DEBUG(Render_Metal, "Built blit pipeline for format {}", static_cast<uint32_t>(format));
     return pipelines.emplace(key, std::move(pipeline)).first->second.get();
 }
 
 
-MTL::RenderPipelineState* BlitImageHelper::GetExpandPipeline(MTL::PixelFormat format, u32 samples,
+MTL::RenderPipelineState* BlitImageHelper::GetExpandPipeline(MTL::PixelFormat format, uint32_t samples,
                                                              bool copy_stencil) {
     if (IsStencilOnlyFormat(format)) {
         return nullptr;
@@ -463,9 +514,9 @@ MTL::RenderPipelineState* BlitImageHelper::GetExpandPipeline(MTL::PixelFormat fo
     const bool use_stencil_export = copy_stencil && IsDepthFormat(format) &&
                                     HasStencilAspect(format) &&
                                     device.SupportsShaderStencilExport();
-    const u32 key = static_cast<u32>(format) | (samples << 16) |
+    const uint32_t key = static_cast<uint32_t>(format) | (samples << 16) |
                     (use_stencil_export ? (1u << 24) : 0u);
-    if (const std::unordered_map<u32, Owned<MTL::RenderPipelineState>>::iterator it = expand_pipelines.find(key); it != expand_pipelines.end()) {
+    if (const std::unordered_map<uint32_t, Owned<MTL::RenderPipelineState>>::iterator it = expand_pipelines.find(key); it != expand_pipelines.end()) {
         return it->second.get();
     }
     if (!library) {
@@ -497,18 +548,104 @@ MTL::RenderPipelineState* BlitImageHelper::GetExpandPipeline(MTL::PixelFormat fo
     descriptor->release();
     if (!pipeline) {
         LOG_ERROR(Render_Metal, "Failed to create a {}x expand pipeline for format {}: {}", samples,
-                  static_cast<u32>(format), DescribeError(error));
+                  static_cast<uint32_t>(format), DescribeError(error));
         return nullptr;
     }
     return expand_pipelines.emplace(key, std::move(pipeline)).first->second.get();
+}
+
+bool BlitImageHelper::NeedsShaderResolve(MTL::PixelFormat format) noexcept {
+    return ClassifyColorFormat(format) != ColorFormatKind::Float;
+}
+
+MTL::RenderPipelineState* BlitImageHelper::GetMixedSamplesPipeline(
+    const std::string& fragment_name, std::span<const MTL::PixelFormat> formats, uint32_t index,
+    uint32_t samples) {
+    std::string key = fragment_name + ' ' + std::to_string(samples);
+    for (const MTL::PixelFormat format : formats) {
+        key += ' ' + std::to_string(static_cast<uint32_t>(format));
+    }
+    if (const auto it = mixed_samples_pipelines.find(key); it != mixed_samples_pipelines.end()) {
+        return it->second.get();
+    }
+
+    ScopedAutoreleasePool pool;
+    NS::Error* error = nullptr;
+    if (!mixed_samples_library) {
+        MTL::CompileOptions* options = MTL::CompileOptions::alloc()->init();
+        mixed_samples_library =
+            Adopt(device.GetDevice()->newLibrary(ToNSString(MIXED_SAMPLES_MSL), options, &error));
+        options->release();
+        if (!mixed_samples_library) {
+            LOG_ERROR(Render_Metal, "Failed to compile the mixed samples shaders: {}",
+                      DescribeError(error));
+            return nullptr;
+        }
+        mixed_samples_library->setLabel(MTLSTR("nxemu mixed samples"));
+    }
+
+    MTL4::RenderPipelineDescriptor* descriptor = MTL4::RenderPipelineDescriptor::alloc()->init();
+    descriptor->setVertexFunctionDescriptor(
+        MakeFunctionDescriptor(mixed_samples_library.get(), "whole_vertex"));
+    descriptor->setFragmentFunctionDescriptor(
+        MakeFunctionDescriptor(mixed_samples_library.get(), fragment_name));
+    descriptor->setInputPrimitiveTopology(MTL::PrimitiveTopologyClassTriangle);
+    descriptor->setRasterSampleCount(samples);
+    for (uint32_t i = 0; i < formats.size(); ++i) {
+        if (formats[i] == MTL::PixelFormatInvalid) {
+            continue;
+        }
+        // The others are declared to match the pass
+        MTL4::RenderPipelineColorAttachmentDescriptor* target =
+            MTL4::RenderPipelineColorAttachmentDescriptor::alloc()->init();
+        target->setPixelFormat(formats[i]);
+        target->setWriteMask(i == index ? MTL::ColorWriteMaskAll : MTL::ColorWriteMaskNone);
+        descriptor->colorAttachments()->setObject(target, i);
+        target->release();
+    }
+    Owned<MTL::RenderPipelineState> pipeline = device.NewRenderPipelineState(descriptor, &error);
+    descriptor->release();
+    if (!pipeline) {
+        LOG_ERROR(Render_Metal, "Failed to create the mixed samples pipeline {}: {}", key,
+                  DescribeError(error));
+        return nullptr;
+    }
+    return mixed_samples_pipelines.emplace(std::move(key), std::move(pipeline))
+        .first->second.get();
+}
+
+const MixedSamplesPipelines* BlitImageHelper::GetMixedSamplesPipelines(
+    std::span<const MTL::PixelFormat> formats, uint32_t index, MTL::Texture* scratch,
+    MTL::Texture* target) {
+    const ColorFormatKind kind = ClassifyColorFormat(formats[index]);
+    const std::string type = kind == ColorFormatKind::Uint   ? "uint"
+                             : kind == ColorFormatKind::Sint ? "int"
+                                                             : "float";
+    MixedSamplesPipelines pipelines{};
+    const MTL::TextureType target_type = target->textureType();
+    if (target_type == MTL::TextureType2D || target_type == MTL::TextureType2DArray ||
+        target_type == MTL::TextureType3D) {
+        const std::string load = target_type == MTL::TextureType2D        ? "load_2d_"
+                                 : target_type == MTL::TextureType2DArray ? "load_array_"
+                                                                          : "load_3d_";
+        pipelines.load = GetMixedSamplesPipeline(load + type + std::to_string(index), formats,
+                                                 index, static_cast<uint32_t>(scratch->sampleCount()));
+    }
+    if (NeedsShaderResolve(formats[index])) {
+        const bool is_array = scratch->textureType() == MTL::TextureType2DMultisampleArray;
+        pipelines.resolve = GetMixedSamplesPipeline((is_array ? "resolve_array_" : "resolve_2d_") + type,
+                                                    formats.subspan(index, 1), 0, 1);
+    }
+    return &mixed_samples_sets.try_emplace({pipelines.load, pipelines.resolve}, pipelines)
+                .first->second;
 }
 
 MTL::RenderPipelineState* BlitImageHelper::GetUnpackPipeline(MTL::PixelFormat format) {
     if (IsStencilOnlyFormat(format)) {
         return nullptr;
     }
-    const u32 key = static_cast<u32>(format);
-    if (const std::unordered_map<u32, Owned<MTL::RenderPipelineState>>::iterator it = unpack_pipelines.find(key); it != unpack_pipelines.end()) {
+    const uint32_t key = static_cast<uint32_t>(format);
+    if (const std::unordered_map<uint32_t, Owned<MTL::RenderPipelineState>>::iterator it = unpack_pipelines.find(key); it != unpack_pipelines.end()) {
         return it->second.get();
     }
     if (!library) {
@@ -537,7 +674,7 @@ MTL::RenderPipelineState* BlitImageHelper::GetUnpackPipeline(MTL::PixelFormat fo
     descriptor->release();
     if (!pipeline) {
         LOG_ERROR(Render_Metal, "Failed to create an MSAA unpack pipeline for format {}: {}",
-                  static_cast<u32>(format), DescribeError(error));
+                  static_cast<uint32_t>(format), DescribeError(error));
         return nullptr;
     }
     return unpack_pipelines.emplace(key, std::move(pipeline)).first->second.get();
@@ -556,7 +693,7 @@ void BlitImageHelper::UnpackFromMultisample(MTL::Texture* dst, MTL::Texture* src
 
     MTL::DepthStencilState* depth_state = nullptr;
     if (is_depth) {
-        std::unordered_map<u32, Owned<MTL::DepthStencilState>>::iterator ds_it = convert_depth_states.find(1u);
+        std::unordered_map<uint32_t, Owned<MTL::DepthStencilState>>::iterator ds_it = convert_depth_states.find(1u);
         if (ds_it == convert_depth_states.end()) {
             ScopedAutoreleasePool ds_pool;
             MTL::DepthStencilDescriptor* ds = MTL::DepthStencilDescriptor::alloc()->init();
@@ -570,13 +707,13 @@ void BlitImageHelper::UnpackFromMultisample(MTL::Texture* dst, MTL::Texture* src
         depth_state = ds_it->second.get();
     }
 
-    const u32 src_w = (std::max)(1u, static_cast<u32>(src->width()));
-    const u32 src_h = (std::max)(1u, static_cast<u32>(src->height()));
-    const u32 dst_w = static_cast<u32>(dst->width());
-    const u32 dst_h = static_cast<u32>(dst->height());
-    const u32 scale_x = (std::max)(1u, dst_w / src_w);
-    const u32 scale_y = (std::max)(1u, dst_h / src_h);
-    const std::array<u32, 4> info{scale_x, scale_y, static_cast<u32>(src->sampleCount()), 0u};
+    const uint32_t src_w = (std::max)(1u, static_cast<uint32_t>(src->width()));
+    const uint32_t src_h = (std::max)(1u, static_cast<uint32_t>(src->height()));
+    const uint32_t dst_w = static_cast<uint32_t>(dst->width());
+    const uint32_t dst_h = static_cast<uint32_t>(dst->height());
+    const uint32_t scale_x = (std::max)(1u, dst_w / src_w);
+    const uint32_t scale_y = (std::max)(1u, dst_h / src_h);
+    const std::array<uint32_t, 4> info{scale_x, scale_y, static_cast<uint32_t>(src->sampleCount()), 0u};
 
     RenderPassState pass{};
     if (is_depth) {
@@ -597,7 +734,7 @@ void BlitImageHelper::UnpackFromMultisample(MTL::Texture* dst, MTL::Texture* src
     pass.sample_count = 1;
 
     scheduler.RequestRenderPass(pass);
-    const std::array<f32, 4> rect{0.0f, 0.0f, 1.0f, 1.0f};
+    const std::array<float, 4> rect{0.0f, 0.0f, 1.0f, 1.0f};
     src->retain();
     scheduler.Record([pipeline, depth_state, src, rect, info, width = dst_w,
                       height = dst_h](CommandContext& context) {
@@ -617,8 +754,8 @@ void BlitImageHelper::UnpackFromMultisample(MTL::Texture* dst, MTL::Texture* src
             encoder->setDepthStencilState(depth_state);
         }
         encoder->setCullMode(MTL::CullModeNone);
-        encoder->setVertexBytes(rect.data(), rect.size() * sizeof(f32), 1);
-        encoder->setFragmentBytes(info.data(), info.size() * sizeof(u32), 0);
+        encoder->setVertexBytes(rect.data(), rect.size() * sizeof(float), 1);
+        encoder->setFragmentBytes(info.data(), info.size() * sizeof(uint32_t), 0);
         encoder->setFragmentTexture(src, 0);
         encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
         src->release();
@@ -636,7 +773,7 @@ bool BlitImageHelper::ExpandToMultisample(MTL::Texture* dst, MTL::Texture* src,
     const bool has_stencil = is_depth && HasStencilAspect(format);
     const bool copy_stencil =
         has_stencil && src_stencil != nullptr && device.SupportsShaderStencilExport();
-    const u32 samples = static_cast<u32>(dst->sampleCount());
+    const uint32_t samples = static_cast<uint32_t>(dst->sampleCount());
     MTL::RenderPipelineState* pipeline = GetExpandPipeline(format, samples, copy_stencil);
     if (pipeline == nullptr) {
         return false;
@@ -644,8 +781,8 @@ bool BlitImageHelper::ExpandToMultisample(MTL::Texture* dst, MTL::Texture* src,
 
     MTL::DepthStencilState* depth_state = nullptr;
     if (is_depth) {
-        const u32 ds_key = copy_stencil ? 2u : 1u;
-        std::unordered_map<u32, Owned<MTL::DepthStencilState>>::iterator ds_it = convert_depth_states.find(ds_key);
+        const uint32_t ds_key = copy_stencil ? 2u : 1u;
+        std::unordered_map<uint32_t, Owned<MTL::DepthStencilState>>::iterator ds_it = convert_depth_states.find(ds_key);
         if (ds_it == convert_depth_states.end()) {
             ScopedAutoreleasePool ds_pool;
             MTL::DepthStencilDescriptor* ds = MTL::DepthStencilDescriptor::alloc()->init();
@@ -671,11 +808,11 @@ bool BlitImageHelper::ExpandToMultisample(MTL::Texture* dst, MTL::Texture* src,
         depth_state = ds_it->second.get();
     }
 
-    const u32 dst_w = (std::max)(1u, static_cast<u32>(dst->width()));
-    const u32 dst_h = (std::max)(1u, static_cast<u32>(dst->height()));
-    const s32 scale_x = (std::max)(1, static_cast<s32>(src->width() / dst_w));
-    const s32 scale_y = (std::max)(1, static_cast<s32>(src->height() / dst_h));
-    const std::array<s32, 4> info{scale_x, scale_y, 0, 0};
+    const uint32_t dst_w = (std::max)(1u, static_cast<uint32_t>(dst->width()));
+    const uint32_t dst_h = (std::max)(1u, static_cast<uint32_t>(dst->height()));
+    const int32_t scale_x = (std::max)(1, static_cast<int32_t>(src->width() / dst_w));
+    const int32_t scale_y = (std::max)(1, static_cast<int32_t>(src->height() / dst_h));
+    const std::array<int32_t, 4> info{scale_x, scale_y, 0, 0};
 
     RenderPassState pass{};
     if (is_depth) {
@@ -700,7 +837,7 @@ bool BlitImageHelper::ExpandToMultisample(MTL::Texture* dst, MTL::Texture* src,
 
     MTL::Texture* const stencil_tex = copy_stencil ? src_stencil : nullptr;
     scheduler.RequestRenderPass(pass);
-    const std::array<f32, 4> rect{0.0f, 0.0f, 1.0f, 1.0f};
+    const std::array<float, 4> rect{0.0f, 0.0f, 1.0f, 1.0f};
     src->retain();
     if (stencil_tex != nullptr) {
         stencil_tex->retain();
@@ -729,8 +866,8 @@ bool BlitImageHelper::ExpandToMultisample(MTL::Texture* dst, MTL::Texture* src,
             encoder->setDepthStencilState(depth_state);
         }
         encoder->setCullMode(MTL::CullModeNone);
-        encoder->setVertexBytes(rect.data(), rect.size() * sizeof(f32), 1);
-        encoder->setFragmentBytes(info.data(), info.size() * sizeof(s32), 0);
+        encoder->setVertexBytes(rect.data(), rect.size() * sizeof(float), 1);
+        encoder->setFragmentBytes(info.data(), info.size() * sizeof(int32_t), 0);
         encoder->setFragmentTexture(src, 0);
         if (stencil_tex != nullptr) {
             encoder->setFragmentTexture(stencil_tex, 1);
@@ -752,7 +889,7 @@ void BlitImageHelper::ExpandToMultisample(MTL::Texture* dst, MTL::Texture* src,
     }
     const MTL::PixelFormat format = dst->pixelFormat();
     const bool is_depth = IsDepthFormat(format);
-    const u32 samples = static_cast<u32>(dst->sampleCount());
+    const uint32_t samples = static_cast<uint32_t>(dst->sampleCount());
     MTL::RenderPipelineState* pipeline = GetExpandPipeline(format, samples);
     if (pipeline == nullptr) {
         return;
@@ -766,7 +903,7 @@ void BlitImageHelper::ExpandToMultisample(MTL::Texture* dst, MTL::Texture* src,
 
     MTL::DepthStencilState* depth_state = nullptr;
     if (is_depth) {
-        std::unordered_map<u32, Owned<MTL::DepthStencilState>>::iterator ds_it = convert_depth_states.find(1u);
+        std::unordered_map<uint32_t, Owned<MTL::DepthStencilState>>::iterator ds_it = convert_depth_states.find(1u);
         if (ds_it == convert_depth_states.end()) {
             ScopedAutoreleasePool ds_pool;
             MTL::DepthStencilDescriptor* ds = MTL::DepthStencilDescriptor::alloc()->init();
@@ -798,14 +935,14 @@ void BlitImageHelper::ExpandToMultisample(MTL::Texture* dst, MTL::Texture* src,
         pass.color[0].load_action = LoadAction::Load;
         pass.color[0].store_action = StoreAction::Store;
     }
-    pass.render_area_width = static_cast<u32>(dst->width());
-    pass.render_area_height = static_cast<u32>(dst->height());
+    pass.render_area_width = static_cast<uint32_t>(dst->width());
+    pass.render_area_height = static_cast<uint32_t>(dst->height());
     pass.sample_count = samples;
 
-    const u32 dst_w = (std::max)(1u, static_cast<u32>(dst->width()));
-    const u32 dst_h = (std::max)(1u, static_cast<u32>(dst->height()));
-    const s32 scale_x = (std::max)(1, static_cast<s32>(src->width() / dst_w));
-    const s32 scale_y = (std::max)(1, static_cast<s32>(src->height() / dst_h));
+    const uint32_t dst_w = (std::max)(1u, static_cast<uint32_t>(dst->width()));
+    const uint32_t dst_h = (std::max)(1u, static_cast<uint32_t>(dst->height()));
+    const int32_t scale_x = (std::max)(1, static_cast<int32_t>(src->width() / dst_w));
+    const int32_t scale_y = (std::max)(1, static_cast<int32_t>(src->height() / dst_h));
 
     boost::container::small_vector<ExpandRegion, 8> owned(regions.begin(), regions.end());
 
@@ -849,20 +986,20 @@ void BlitImageHelper::ExpandToMultisample(MTL::Texture* dst, MTL::Texture* src,
             scissor.height = region.height;
             encoder->setScissorRect(scissor);
 
-            const std::array<f32, 4> rect{
-                static_cast<f32>(region.src_x) / src_width,
-                static_cast<f32>(region.src_y) / src_height,
-                static_cast<f32>(region.src_x + region.width) / src_width,
-                static_cast<f32>(region.src_y + region.height) / src_height,
+            const std::array<float, 4> rect{
+                static_cast<float>(region.src_x) / src_width,
+                static_cast<float>(region.src_y) / src_height,
+                static_cast<float>(region.src_x + region.width) / src_width,
+                static_cast<float>(region.src_y + region.height) / src_height,
             };
-            const std::array<s32, 4> info{
+            const std::array<int32_t, 4> info{
                 scale_x,
                 scale_y,
-                static_cast<s32>(region.src_x) - static_cast<s32>(region.dst_x) * scale_x,
-                static_cast<s32>(region.src_y) - static_cast<s32>(region.dst_y) * scale_y,
+                static_cast<int32_t>(region.src_x) - static_cast<int32_t>(region.dst_x) * scale_x,
+                static_cast<int32_t>(region.src_y) - static_cast<int32_t>(region.dst_y) * scale_y,
             };
-            encoder->setVertexBytes(rect.data(), rect.size() * sizeof(f32), 1);
-            encoder->setFragmentBytes(info.data(), info.size() * sizeof(s32), 0);
+            encoder->setVertexBytes(rect.data(), rect.size() * sizeof(float), 1);
+            encoder->setFragmentBytes(info.data(), info.size() * sizeof(int32_t), 0);
             encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
         }
         src->release();
@@ -882,9 +1019,9 @@ MTL::ComputePipelineState* BlitImageHelper::GetPackDepthStencilPipeline() {
     return pack_depth_stencil_pipeline.get();
 }
 
-void BlitImageHelper::PackDepthStencil(MTL::Buffer* dst, u64 dst_offset, u32 dst_row_texels,
-                                       MTL::Buffer* planes, u64 depth_offset, u64 stencil_offset,
-                                       u32 plane_row_texels, u32 width, u32 height,
+void BlitImageHelper::PackDepthStencil(MTL::Buffer* dst, uint64_t dst_offset, uint32_t dst_row_texels,
+                                       MTL::Buffer* planes, uint64_t depth_offset, uint64_t stencil_offset,
+                                       uint32_t plane_row_texels, uint32_t width, uint32_t height,
                                        DepthPackLayout layout) {
     if (dst == nullptr || planes == nullptr || width == 0 || height == 0) {
         return;
@@ -894,8 +1031,8 @@ void BlitImageHelper::PackDepthStencil(MTL::Buffer* dst, u64 dst_offset, u32 dst
         return;
     }
 
-    const std::array<u32, 4> info{width, height, dst_row_texels, plane_row_texels};
-    const u32 layout_u32 = static_cast<u32>(layout);
+    const std::array<uint32_t, 4> info{width, height, dst_row_texels, plane_row_texels};
+    const uint32_t layout_u32 = static_cast<uint32_t>(layout);
     scheduler.Record([pipeline, dst, dst_offset, planes, depth_offset, stencil_offset, info,
                       layout_u32, width, height](CommandContext& context) {
         ComputeEncoder encoder = context.RequestCompute();
@@ -906,7 +1043,7 @@ void BlitImageHelper::PackDepthStencil(MTL::Buffer* dst, u64 dst_offset, u32 dst
         encoder->setBuffer(planes, depth_offset, 0);
         encoder->setBuffer(planes, stencil_offset, 1);
         encoder->setBuffer(dst, dst_offset, 2);
-        encoder->setBytes(info.data(), info.size() * sizeof(u32), 3);
+        encoder->setBytes(info.data(), info.size() * sizeof(uint32_t), 3);
         encoder->setBytes(&layout_u32, sizeof(layout_u32), 4);
 
         // dispatchThreads rather than threadgroups. The kernel bounds-checks
@@ -925,29 +1062,29 @@ void BlitImageHelper::PackDepthStencil(MTL::Buffer* dst, u64 dst_offset, u32 dst
 }
 
 MTL::RenderPipelineState* BlitImageHelper::GetClearPipeline(const RenderPassState& pass,
-                                                            u32 color_target, bool clear_color,
-                                                            u32 color_mask) {
+                                                            uint32_t color_target, bool clear_color,
+                                                            uint32_t color_mask) {
     // Keyed on everything the pipeline bakes in, which attachment is written and
     // the formats of every attachment the pass declares.
     //
     // Hashed rather than bit-packed. Packing eight formats at a 6-bit stride
     // overlapped them, MTL::PixelFormat runs past 600 and needs ten bits, so two
     // passes with different attachment formats could share one pipeline.
-    u64 key = 1469598103934665603ull;
-    const auto mix = [&key](u64 value) { key = (key ^ value) * 1099511628211ull; };
+    uint64_t key = 1469598103934665603ull;
+    const auto mix = [&key](uint64_t value) { key = (key ^ value) * 1099511628211ull; };
     mix(color_target);
     mix(clear_color ? 1 : 0);
     mix(color_mask & 0xf);
     mix(pass.depth_stencil.texture != nullptr ? 1 : 0);
     mix(pass.sample_count);
     mix(pass.num_color);
-    for (u32 i = 0; i < pass.num_color; ++i) {
+    for (uint32_t i = 0; i < pass.num_color; ++i) {
         const MTL::PixelFormat format =
             pass.color[i].texture != nullptr ? pass.color[i].texture->pixelFormat()
                                              : MTL::PixelFormatInvalid;
-        mix(static_cast<u64>(format));
+        mix(static_cast<uint64_t>(format));
     }
-    if (const std::unordered_map<u64, Owned<MTL::RenderPipelineState>>::iterator it = clear_pipelines.find(key); it != clear_pipelines.end()) {
+    if (const std::unordered_map<uint64_t, Owned<MTL::RenderPipelineState>>::iterator it = clear_pipelines.find(key); it != clear_pipelines.end()) {
         return it->second.get();
     }
     if (!library) {
@@ -974,7 +1111,7 @@ MTL::RenderPipelineState* BlitImageHelper::GetClearPipeline(const RenderPassStat
     descriptor->setFragmentFunctionDescriptor(MakeFunctionDescriptor(library.get(), fragment_name));
     descriptor->setRasterSampleCount(pass.sample_count);
 
-    for (u32 i = 0; i < pass.num_color; ++i) {
+    for (uint32_t i = 0; i < pass.num_color; ++i) {
         if (pass.color[i].texture == nullptr) {
             continue;
         }
@@ -1004,12 +1141,12 @@ MTL::RenderPipelineState* BlitImageHelper::GetClearPipeline(const RenderPassStat
     return clear_pipelines.emplace(key, std::move(pipeline)).first->second.get();
 }
 
-void BlitImageHelper::ClearAttachments(const RenderPassState& pass, u32 color_target,
+void BlitImageHelper::ClearAttachments(const RenderPassState& pass, uint32_t color_target,
                                        bool clear_color, bool clear_depth, bool clear_stencil,
-                                       const std::array<u32, 4>& raw_color, f32 depth, u32 stencil,
-                                       s32 left, s32 top, s32 right, s32 bottom, u32 color_mask,
-                                       u32 stencil_mask, MTL::Buffer* indirect_buffer,
-                                       u32 indirect_offset) {
+                                       const std::array<uint32_t, 4>& raw_color, float depth, uint32_t stencil,
+                                       int32_t left, int32_t top, int32_t right, int32_t bottom, uint32_t color_mask,
+                                       uint32_t stencil_mask, MTL::Buffer* indirect_buffer,
+                                       uint32_t indirect_offset) {
     if (right <= left || bottom <= top) {
         return;
     }
@@ -1026,9 +1163,9 @@ void BlitImageHelper::ClearAttachments(const RenderPassState& pass, u32 color_ta
 
     // Depth and stencil are written by the same draw. Always-compare with depth
     // writes on is what makes it a clear instead of a test.
-    const u32 ds_key =
+    const uint32_t ds_key =
         (clear_depth ? 1u : 0u) | (clear_stencil ? 2u : 0u) | ((stencil_mask & 0xffu) << 2);
-    std::unordered_map<u32, Owned<MTL::DepthStencilState>>::iterator ds_it = clear_depth_states.find(ds_key);
+    std::unordered_map<uint32_t, Owned<MTL::DepthStencilState>>::iterator ds_it = clear_depth_states.find(ds_key);
     if (ds_it == clear_depth_states.end()) {
         ScopedAutoreleasePool pool;
         MTL::DepthStencilDescriptor* ds = MTL::DepthStencilDescriptor::alloc()->init();
@@ -1051,8 +1188,8 @@ void BlitImageHelper::ClearAttachments(const RenderPassState& pass, u32 color_ta
     }
     MTL::DepthStencilState* depth_state = ds_it->second.get();
 
-    const u32 width = pass.render_area_width;
-    const u32 height = pass.render_area_height;
+    const uint32_t width = pass.render_area_width;
+    const uint32_t height = pass.render_area_height;
 
     scheduler.Record([pipeline, depth_state, raw_color, depth, stencil, left, top, right, bottom,
                       width, height, indirect_buffer, indirect_offset](CommandContext& context) {
@@ -1087,7 +1224,7 @@ void BlitImageHelper::ClearAttachments(const RenderPassState& pass, u32 color_ta
         encoder->setStencilReferenceValue(stencil);
         encoder->setCullMode(MTL::CullModeNone);
         encoder->setVertexBytes(&depth, sizeof(depth), 1);
-        encoder->setFragmentBytes(raw_color.data(), raw_color.size() * sizeof(u32), 0);
+        encoder->setFragmentBytes(raw_color.data(), raw_color.size() * sizeof(uint32_t), 0);
         if (indirect_buffer != nullptr) {
             encoder->drawPrimitives(MTL::PrimitiveTypeTriangle, indirect_buffer, indirect_offset);
         } else {
@@ -1112,9 +1249,9 @@ MTL::RenderPipelineState* BlitImageHelper::GetConvertPipeline(const RenderPassSt
     const MTL::PixelFormat depth_format = pass.depth_stencil.texture != nullptr
                                               ? pass.depth_stencil.texture->pixelFormat()
                                               : MTL::PixelFormatInvalid;
-    const u64 key = (static_cast<u64>(kind) << 48) ^ (static_cast<u64>(pass.sample_count) << 40) ^
-                    (static_cast<u64>(color_format) << 20) ^ static_cast<u64>(depth_format);
-    if (const std::unordered_map<u64, Owned<MTL::RenderPipelineState>>::iterator it = convert_pipelines.find(key); it != convert_pipelines.end()) {
+    const uint64_t key = (static_cast<uint64_t>(kind) << 48) ^ (static_cast<uint64_t>(pass.sample_count) << 40) ^
+                    (static_cast<uint64_t>(color_format) << 20) ^ static_cast<uint64_t>(depth_format);
+    if (const std::unordered_map<uint64_t, Owned<MTL::RenderPipelineState>>::iterator it = convert_pipelines.find(key); it != convert_pipelines.end()) {
         return it->second.get();
     }
     if (!library) {
@@ -1165,16 +1302,16 @@ void BlitImageHelper::Convert(const RenderPassState& pass, MTL::Texture* src, Co
         return;
     }
 
-    const f32 src_width = static_cast<f32>(src->width());
-    const f32 src_height = static_cast<f32>(src->height());
+    const float src_width = static_cast<float>(src->width());
+    const float src_height = static_cast<float>(src->height());
     if (src_width <= 0.0f || src_height <= 0.0f) {
         return;
     }
     BlitRect rect{
-        .left = static_cast<f32>(src_region.start.x) / src_width,
-        .top = static_cast<f32>(src_region.start.y) / src_height,
-        .right = static_cast<f32>(src_region.end.x) / src_width,
-        .bottom = static_cast<f32>(src_region.end.y) / src_height,
+        .left = static_cast<float>(src_region.start.x) / src_width,
+        .top = static_cast<float>(src_region.start.y) / src_height,
+        .right = static_cast<float>(src_region.end.x) / src_width,
+        .bottom = static_cast<float>(src_region.end.y) / src_height,
     };
     if (dst_region.start.x > dst_region.end.x) {
         std::swap(rect.left, rect.right);
@@ -1187,8 +1324,8 @@ void BlitImageHelper::Convert(const RenderPassState& pass, MTL::Texture* src, Co
     // direction must not touch depth at all. MarkDepthWritten is skipped here
     // for the reason given in ClearAttachments.
     const bool writes_depth = kind != ConvertKind::DepthToColor;
-    const u32 ds_key = writes_depth ? 1u : 0u;
-    std::unordered_map<u32, Owned<MTL::DepthStencilState>>::iterator ds_it = convert_depth_states.find(ds_key);
+    const uint32_t ds_key = writes_depth ? 1u : 0u;
+    std::unordered_map<uint32_t, Owned<MTL::DepthStencilState>>::iterator ds_it = convert_depth_states.find(ds_key);
     if (ds_it == convert_depth_states.end()) {
         ScopedAutoreleasePool ds_pool;
         MTL::DepthStencilDescriptor* ds = MTL::DepthStencilDescriptor::alloc()->init();
@@ -1202,10 +1339,10 @@ void BlitImageHelper::Convert(const RenderPassState& pass, MTL::Texture* src, Co
 
     MTL::SamplerState* sampler = linear ? sampler_linear.get() : sampler_nearest.get();
 
-    const s32 dst_x = std::min(dst_region.start.x, dst_region.end.x);
-    const s32 dst_y = std::min(dst_region.start.y, dst_region.end.y);
-    const s32 dst_w = std::abs(dst_region.end.x - dst_region.start.x);
-    const s32 dst_h = std::abs(dst_region.end.y - dst_region.start.y);
+    const int32_t dst_x = std::min(dst_region.start.x, dst_region.end.x);
+    const int32_t dst_y = std::min(dst_region.start.y, dst_region.end.y);
+    const int32_t dst_w = std::abs(dst_region.end.x - dst_region.start.x);
+    const int32_t dst_h = std::abs(dst_region.end.y - dst_region.start.y);
     if (dst_w <= 0 || dst_h <= 0) {
         return;
     }
@@ -1213,7 +1350,7 @@ void BlitImageHelper::Convert(const RenderPassState& pass, MTL::Texture* src, Co
     RenderPassState target = pass;
     // Loaded, never discarded: a conversion may cover only part of the
     // destination and the rest has to survive.
-    for (u32 i = 0; i < target.num_color; ++i) {
+    for (uint32_t i = 0; i < target.num_color; ++i) {
         target.color[i].load_action = LoadAction::Load;
         target.color[i].store_action = StoreAction::Store;
     }
@@ -1222,8 +1359,8 @@ void BlitImageHelper::Convert(const RenderPassState& pass, MTL::Texture* src, Co
     target.depth_stencil.stencil_load = LoadAction::Load;
     target.depth_stencil.stencil_store = StoreAction::Store;
 
-    const u32 area_width = target.render_area_width;
-    const u32 area_height = target.render_area_height;
+    const uint32_t area_width = target.render_area_width;
+    const uint32_t area_height = target.render_area_height;
     scheduler.RequestRenderPass(target);
     scheduler.Record([pipeline, depth_state, src, sampler, rect, dst_x, dst_y, dst_w, dst_h,
                       area_width, area_height](CommandContext& context) {
@@ -1243,12 +1380,12 @@ void BlitImageHelper::Convert(const RenderPassState& pass, MTL::Texture* src, Co
         viewport.zfar = 1.0;
         encoder->setViewport(viewport);
 
-        const s64 max_w = static_cast<s64>(area_width);
-        const s64 max_h = static_cast<s64>(area_height);
-        const s64 left = std::clamp<s64>(dst_x, 0, max_w);
-        const s64 top = std::clamp<s64>(dst_y, 0, max_h);
-        const s64 right = std::clamp<s64>(static_cast<s64>(dst_x) + dst_w, left, max_w);
-        const s64 bottom = std::clamp<s64>(static_cast<s64>(dst_y) + dst_h, top, max_h);
+        const int64_t max_w = static_cast<int64_t>(area_width);
+        const int64_t max_h = static_cast<int64_t>(area_height);
+        const int64_t left = std::clamp<int64_t>(dst_x, 0, max_w);
+        const int64_t top = std::clamp<int64_t>(dst_y, 0, max_h);
+        const int64_t right = std::clamp<int64_t>(static_cast<int64_t>(dst_x) + dst_w, left, max_w);
+        const int64_t bottom = std::clamp<int64_t>(static_cast<int64_t>(dst_y) + dst_h, top, max_h);
         if (right <= left || bottom <= top) {
             return;
         }
@@ -1286,8 +1423,8 @@ void BlitImageHelper::BlitColor(MTL::Texture* dst, MTL::Texture* src,
         return;
     }
 
-    const f32 src_width = static_cast<f32>(src->width());
-    const f32 src_height = static_cast<f32>(src->height());
+    const float src_width = static_cast<float>(src->width());
+    const float src_height = static_cast<float>(src->height());
     if (src_width <= 0.0f || src_height <= 0.0f) {
         return;
     }
@@ -1295,10 +1432,10 @@ void BlitImageHelper::BlitColor(MTL::Texture* dst, MTL::Texture* src,
     // A start greater than an end on either region flips that axis; mix() in the
     // shader handles the reversed UV range.
     BlitRect rect{
-        .left = static_cast<f32>(src_region.start.x) / src_width,
-        .top = static_cast<f32>(src_region.start.y) / src_height,
-        .right = static_cast<f32>(src_region.end.x) / src_width,
-        .bottom = static_cast<f32>(src_region.end.y) / src_height,
+        .left = static_cast<float>(src_region.start.x) / src_width,
+        .top = static_cast<float>(src_region.start.y) / src_height,
+        .right = static_cast<float>(src_region.end.x) / src_width,
+        .bottom = static_cast<float>(src_region.end.y) / src_height,
     };
     if (dst_region.start.x > dst_region.end.x) {
         std::swap(rect.left, rect.right);
@@ -1309,25 +1446,25 @@ void BlitImageHelper::BlitColor(MTL::Texture* dst, MTL::Texture* src,
 
     // The destination region becomes the viewport, so the full-screen triangle
     // lands exactly on it without needing per-blit vertex positions.
-    const s32 dst_x = std::min(dst_region.start.x, dst_region.end.x);
-    const s32 dst_y = std::min(dst_region.start.y, dst_region.end.y);
-    const s32 dst_w = std::abs(dst_region.end.x - dst_region.start.x);
-    const s32 dst_h = std::abs(dst_region.end.y - dst_region.start.y);
+    const int32_t dst_x = std::min(dst_region.start.x, dst_region.end.x);
+    const int32_t dst_y = std::min(dst_region.start.y, dst_region.end.y);
+    const int32_t dst_w = std::abs(dst_region.end.x - dst_region.start.x);
+    const int32_t dst_h = std::abs(dst_region.end.y - dst_region.start.y);
     if (dst_w <= 0 || dst_h <= 0) {
         return;
     }
 
-    const s64 area_width = static_cast<s64>(dst->width());
-    const s64 area_height = static_cast<s64>(dst->height());
-    s64 clip_left = std::clamp<s64>(dst_x, 0, area_width);
-    s64 clip_top = std::clamp<s64>(dst_y, 0, area_height);
-    s64 clip_right = std::clamp<s64>(static_cast<s64>(dst_x) + dst_w, clip_left, area_width);
-    s64 clip_bottom = std::clamp<s64>(static_cast<s64>(dst_y) + dst_h, clip_top, area_height);
+    const int64_t area_width = static_cast<int64_t>(dst->width());
+    const int64_t area_height = static_cast<int64_t>(dst->height());
+    int64_t clip_left = std::clamp<int64_t>(dst_x, 0, area_width);
+    int64_t clip_top = std::clamp<int64_t>(dst_y, 0, area_height);
+    int64_t clip_right = std::clamp<int64_t>(static_cast<int64_t>(dst_x) + dst_w, clip_left, area_width);
+    int64_t clip_bottom = std::clamp<int64_t>(static_cast<int64_t>(dst_y) + dst_h, clip_top, area_height);
     if (scissor_clip) {
-        const s64 sc_left = static_cast<s64>(scissor_clip->x);
-        const s64 sc_top = static_cast<s64>(scissor_clip->y);
-        const s64 sc_right = sc_left + static_cast<s64>(scissor_clip->width);
-        const s64 sc_bottom = sc_top + static_cast<s64>(scissor_clip->height);
+        const int64_t sc_left = static_cast<int64_t>(scissor_clip->x);
+        const int64_t sc_top = static_cast<int64_t>(scissor_clip->y);
+        const int64_t sc_right = sc_left + static_cast<int64_t>(scissor_clip->width);
+        const int64_t sc_bottom = sc_top + static_cast<int64_t>(scissor_clip->height);
         clip_left = std::max(clip_left, sc_left);
         clip_top = std::max(clip_top, sc_top);
         clip_right = std::min(clip_right, sc_right);
@@ -1357,8 +1494,8 @@ void BlitImageHelper::BlitColor(MTL::Texture* dst, MTL::Texture* src,
     // discarding the rest would destroy content the guest still expects.
     pass.color[0].load_action = LoadAction::Load;
     pass.color[0].store_action = StoreAction::Store;
-    pass.render_area_width = static_cast<u32>(dst->width());
-    pass.render_area_height = static_cast<u32>(dst->height());
+    pass.render_area_width = static_cast<uint32_t>(dst->width());
+    pass.render_area_height = static_cast<uint32_t>(dst->height());
 
     // Opened on the worker rather than through Scheduler::RequestRenderPass, so
     // the recording-side mirror has to be told or every later request to end

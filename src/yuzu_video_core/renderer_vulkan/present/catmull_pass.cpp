@@ -4,12 +4,16 @@
 #include "yuzu_video_core/host_shaders/present_area_frag_spv.h"
 #include "yuzu_video_core/host_shaders/vulkan_present_frag_spv.h"
 #include "yuzu_video_core/host_shaders/vulkan_present_vert_spv.h"
-#include "yuzu_video_core/renderer_vulkan/present/present_push_constants.h"
+#include "yuzu_video_core/present_push_constants.h"
 #include "yuzu_video_core/renderer_vulkan/present/util.h"
 #include "yuzu_video_core/renderer_vulkan/vk_shader_util.h"
 #include "yuzu_video_core/vulkan_common/vulkan_device.h"
 
 namespace Vulkan {
+using VideoCore::MakeOrthographicTransform;
+using VideoCore::PresentPushConstants;
+using VideoCore::ScreenRectVertex;
+
 CatmullPass::CatmullPass(const Device &device_, MemoryAllocator &allocator, size_t image_count,
                          VkExtent2D output_extent, ScalingFilter filter)
     : device(device_), extent(output_extent),
@@ -55,14 +59,14 @@ CatmullPass::CatmullPass(const Device &device_, MemoryAllocator &allocator, size
     }
 }
 
-Common::Rectangle<f32> CatmullPass::OutputCrop() const {
+Common::Rectangle<float> CatmullPass::OutputCrop() const {
     const float u = static_cast<float>(padding) / static_cast<float>(extent.width);
     const float v = static_cast<float>(padding) / static_cast<float>(extent.height);
     return {u, v, 1.f - u, 1.f - v};
 }
 
 VkImageView CatmullPass::Draw(Scheduler &scheduler, size_t image_index, VkImage source,
-                              VkImageView source_view, const Common::Rectangle<f32> &crop,
+                              VkImageView source_view, const Common::Rectangle<float> &crop,
                               bool fast, const PresentPushConstants* constants) {
     Image &image = images[image_index];
     const VkDescriptorImageInfo info{*sampler, source_view, VK_IMAGE_LAYOUT_GENERAL};

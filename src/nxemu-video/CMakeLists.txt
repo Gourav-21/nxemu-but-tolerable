@@ -15,6 +15,7 @@ set(NXEMU_VIDEO_SOURCES
     video_settings.cpp
     video_settings.h
     video_settings_identifiers.h
+    gpu_sync_level.h
     render_window.h
 )
 
@@ -25,9 +26,11 @@ target_include_directories(nxemu-video PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/src/yuzu_video_core
     ${CMAKE_SOURCE_DIR}/external/boost
+    ${CMAKE_BINARY_DIR}/generated
 )
+add_dependencies(nxemu-video nxemu_version)
 
-target_link_libraries(nxemu-video PRIVATE yuzu_common yuzu_module_setup)
+target_link_libraries(nxemu-video PRIVATE yuzu_common module_common)
 target_link_libraries(nxemu-video PRIVATE video_core)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

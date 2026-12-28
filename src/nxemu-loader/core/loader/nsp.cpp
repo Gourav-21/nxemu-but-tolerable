@@ -4,7 +4,7 @@
 #include <cstring>
 #include <vector>
 
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 #include "yuzu_common/logging/log.h"
 #include "core/core.h"
 #include "core/file_sys/content_archive.h"
@@ -135,7 +135,7 @@ AppLoader_NSP::LoadResult AppLoader_NSP::Load(Systemloader & loader, ISystemModu
         return {LoaderResultStatus::ErrorNSPMissingProgramNCA, {}};
     }
 
-    const u32 update_version = nsp->GetTitleVersion(FileSys::GetUpdateTitleID(title_id));
+    const uint32_t update_version = nsp->GetTitleVersion(FileSys::GetUpdateTitleID(title_id));
     FileSys::VirtualFile update_raw;
     if (!nsp->IsExtractedType() && ReadUpdateRaw(update_raw) == LoaderResultStatus::Success)
     {
@@ -276,7 +276,7 @@ LoaderResultStatus AppLoader_NSP::ReadIcon(uint8_t * buffer, uint32_t * bufferSi
     {
         return LoaderResultStatus::ErrorNotImplemented;
     }
-    std::vector<u8> icon = icon_file->ReadAllBytes();
+    std::vector<uint8_t> icon = icon_file->ReadAllBytes();
     if (buffer != nullptr && *bufferSize < (uint32_t)icon.size())
     {
         return LoaderResultStatus::ErrorBufferTooSmall;
@@ -331,12 +331,12 @@ LoaderResultStatus AppLoader_NSP::ReadManualRomFS(FileSys::VirtualFile& out_file
     return LoaderResultStatus::ErrorNoRomFS;
 }
 
-LoaderResultStatus AppLoader_NSP::ReadBanner(std::vector<u8>& buffer)
+LoaderResultStatus AppLoader_NSP::ReadBanner(std::vector<uint8_t>& buffer)
 {
     return secondary_loader->ReadBanner(buffer);
 }
 
-LoaderResultStatus AppLoader_NSP::ReadLogo(std::vector<u8>& buffer)
+LoaderResultStatus AppLoader_NSP::ReadLogo(std::vector<uint8_t>& buffer)
 {
     return secondary_loader->ReadLogo(buffer);
 }

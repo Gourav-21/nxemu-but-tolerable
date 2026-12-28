@@ -4,18 +4,18 @@
 #pragma once
 
 #include "yuzu_common/common_funcs.h"
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 
 namespace VideoCommon {
 
-enum class QueryPropertiesFlags : u32 {
+enum class QueryPropertiesFlags : uint32_t {
     HasTimeout = 1 << 0,
     IsAFence = 1 << 1,
 };
 DECLARE_ENUM_FLAG_OPERATORS(QueryPropertiesFlags)
 
 // This should always be equivalent to maxwell3d Report Semaphore Reports
-enum class QueryType : u32 {
+enum class QueryType : uint32_t {
     Payload = 0, // "None" in docs, but confirmed via hardware to return the payload
     VerticesGenerated = 1,
     ZPassPixelCount = 2,
@@ -48,18 +48,8 @@ enum class QueryType : u32 {
     MaxQueryTypes,
 };
 
-// Comparison modes for Host Conditional Rendering
-enum class ComparisonMode : u32 {
-    False = 0,
-    True = 1,
-    Conditional = 2,
-    IfEqual = 3,
-    IfNotEqual = 4,
-    MaxComparisonMode,
-};
-
 // Reduction ops.
-enum class ReductionOp : u32 {
+enum class ReductionOp : uint32_t {
     RedAdd = 0,
     RedMin = 1,
     RedMax = 2,

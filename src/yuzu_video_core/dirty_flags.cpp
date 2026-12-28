@@ -4,7 +4,7 @@
 #include <array>
 #include <cstddef>
 
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 #include "yuzu_video_core/dirty_flags.h"
 
 namespace VideoCommon::Dirty {
@@ -32,10 +32,6 @@ GroupFlags CommonGroupFlags() {
     SetGroupFlags(table, IR::StateGroup::Programs, {Shaders});
     SetGroupFlags(table, IR::StateGroup::IndexBuffer, {IndexBuffer});
     return table;
-}
-
-void TakeChangesFromBlocks(Maxwell3D::DirtyState& dirty) {
-    dirty.UpdateRegisterEffects();
 }
 
 } // namespace VideoCommon::Dirty

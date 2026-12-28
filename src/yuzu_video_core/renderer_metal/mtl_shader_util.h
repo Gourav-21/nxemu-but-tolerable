@@ -10,6 +10,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
@@ -20,12 +21,13 @@
 #include <pthread/qos.h>
 #endif
 
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 #include "common/thread.h"
 #include "common/unique_function.h"
 #include "yuzu_shader_recompiler/backend/bindings.h"
 #include "yuzu_shader_recompiler/shader_info.h"
 #include "yuzu_shader_recompiler/stage.h"
+#include "yuzu_video_core/descriptor_lookup.h"
 #include "yuzu_video_core/metal_common/metal_wrapper.h"
 #include "yuzu_video_core/renderer_metal/fixed_pipeline_state.h"
 
@@ -39,35 +41,35 @@ class Device;
 struct BindingMap {
     /// Index 0 is the argument buffer. Guest uniform and storage buffers live
     /// inside it instead of taking slots of their own.
-    static constexpr u32 ARGUMENT_BUFFER_INDEX = 0;
+    static constexpr uint32_t ARGUMENT_BUFFER_INDEX = 0;
     /// Metal gives us 31 buffer argument slots (0..30). Hard limit, setBufferIndex
     /// past it is an assertion failure, not a warning.
-    static constexpr u32 MAX_BUFFER_SLOTS = 31;
-    static constexpr u32 VERTEX_BUFFER_BASE = 1;
+    static constexpr uint32_t MAX_BUFFER_SLOTS = 31;
+    static constexpr uint32_t VERTEX_BUFFER_BASE = 1;
     /// Fragment stage only, no vertex streams there: the recompiler's push constant
     /// block (GraphicsPushConstants: RescalingLayout + RenderAreaLayout).
-    static constexpr u32 FRAGMENT_PUSH_CONSTANT_INDEX = 1;
+    static constexpr uint32_t FRAGMENT_PUSH_CONSTANT_INDEX = 1;
     /// Fragment stage DescriptorSet 1 argument buffer (direct texture/sampler tables).
-    static constexpr u32 FRAGMENT_TABLE_ARGUMENT_BUFFER_INDEX = 2;
+    static constexpr uint32_t FRAGMENT_TABLE_ARGUMENT_BUFFER_INDEX = 2;
     /// Compute stage push constant block (RescalingLayout). Slot 0 is the argument
     /// buffer; compute stages have no vertex streams.
-    static constexpr u32 COMPUTE_PUSH_CONSTANT_INDEX = 1;
+    static constexpr uint32_t COMPUTE_PUSH_CONSTANT_INDEX = 1;
     /// Compute stage DescriptorSet 1 argument buffer (direct texture/sampler tables).
-    static constexpr u32 COMPUTE_TABLE_ARGUMENT_BUFFER_INDEX = 2;
+    static constexpr uint32_t COMPUTE_TABLE_ARGUMENT_BUFFER_INDEX = 2;
     /// Vertex stage push constant block (GraphicsPushConstants: RescalingLayout +
     /// RenderAreaLayout for PositionPass when viewport transform is disabled).
-    static constexpr u32 VERTEX_PUSH_CONSTANT_INDEX = MAX_BUFFER_SLOTS - 1;
+    static constexpr uint32_t VERTEX_PUSH_CONSTANT_INDEX = MAX_BUFFER_SLOTS - 1;
     /// Vertex stage DescriptorSet 1 argument buffer (direct texture/sampler tables).
-    static constexpr u32 VERTEX_TABLE_ARGUMENT_BUFFER_INDEX = MAX_BUFFER_SLOTS - 2;
+    static constexpr uint32_t VERTEX_TABLE_ARGUMENT_BUFFER_INDEX = MAX_BUFFER_SLOTS - 2;
     /// Highest slot a vertex stream may use.
-    static constexpr u32 MAX_VERTEX_BUFFER_SLOT = MAX_BUFFER_SLOTS - 3;
+    static constexpr uint32_t MAX_VERTEX_BUFFER_SLOT = MAX_BUFFER_SLOTS - 3;
 
     /// Unused, nothing reads these.
-    u32 uniform_buffer_base{1};
-    u32 storage_buffer_base{8};
-    u32 texture_base{0};
-    u32 image_base{64};
-    u32 sampler_base{0};
+    uint32_t uniform_buffer_base{1};
+    uint32_t storage_buffer_base{8};
+    uint32_t texture_base{0};
+    uint32_t image_base{64};
+    uint32_t sampler_base{0};
 };
 
 struct MslShader {
@@ -80,68 +82,36 @@ struct MslShader {
     /// buffer struct. We write those in append order and Metal checks nothing, so
     /// comparing counts is the only guard we have. Catches a missing or extra
     /// resource, not a permutation.
-    u32 argument_buffer_slots{};
+    uint32_t argument_buffer_slots{};
     /// Number of `[[id(N)]]` slots SPIRV-Cross emitted in DescriptorSet 1's table
     /// argument buffer (direct texture/sampler tables), or 0 when unused.
-    u32 table_argument_buffer_slots{};
+    uint32_t table_argument_buffer_slots{};
 };
 
-/// Compact subset of Shader::Info retained on compiled pipelines after MSL
-/// translation finishes. Shader::Info embeds large static_vectors for every
-/// descriptor kind (~15 KiB per stage); replacing them with exact-sized
-/// std::vectors cuts per-pipeline host RAM dramatically.
-struct CompactStageInfo {
-    std::vector<Shader::StorageBufferDescriptor> storage_buffers_descriptors;
-    std::vector<Shader::TextureBufferDescriptor> texture_buffer_descriptors;
-    std::vector<Shader::ImageBufferDescriptor> image_buffer_descriptors;
-    std::vector<Shader::TextureDescriptor> texture_descriptors;
-    std::vector<Shader::ImageDescriptor> image_descriptors;
-    std::vector<Shader::PointerTableDescriptor> pointer_table_descriptors;
+/// What Metal needs on top, to pick the variant of a fragment shader and to bind its scaling uniform
+struct CompactStageInfo : VideoCommon::CompactStageInfo {
     std::array<bool, 8> stores_frag_color{};
     std::array<bool, 8> stores_frag_alpha{};
-    u32 constant_buffer_mask{};
-    u32 input_attachment_mask{};
-    u32 runtime_sampler_count{};
-    u32 runtime_image_write_mask_words{};
-    u32 write_tracking_slots{};
     bool stores_frag_depth{};
-    bool uses_render_area{};
     bool uses_rescaling_uniform{};
     bool uses_typeless_image_writes{};
     bool uses_global_memory{};
     bool stores_global_memory{};
-    bool uses_pointer_windows{};
 
     CompactStageInfo() = default;
     explicit CompactStageInfo(const Shader::Info& src)
-        : storage_buffers_descriptors(src.storage_buffers_descriptors.begin(),
-                                      src.storage_buffers_descriptors.end()),
-          texture_buffer_descriptors(src.texture_buffer_descriptors.begin(),
-                                     src.texture_buffer_descriptors.end()),
-          image_buffer_descriptors(src.image_buffer_descriptors.begin(),
-                                   src.image_buffer_descriptors.end()),
-          texture_descriptors(src.texture_descriptors.begin(), src.texture_descriptors.end()),
-          image_descriptors(src.image_descriptors.begin(), src.image_descriptors.end()),
-          pointer_table_descriptors(src.pointer_table_descriptors.begin(),
-                                    src.pointer_table_descriptors.end()),
-          stores_frag_color{src.stores_frag_color}, stores_frag_alpha{src.stores_frag_alpha},
-          constant_buffer_mask{src.constant_buffer_mask},
-          input_attachment_mask{src.input_attachment_mask},
-          runtime_sampler_count{src.runtime_sampler_count},
-          runtime_image_write_mask_words{src.runtime_image_write_mask_words},
-          write_tracking_slots{src.write_tracking_slots}, stores_frag_depth{src.stores_frag_depth},
-          uses_render_area{src.uses_render_area},
+        : VideoCommon::CompactStageInfo(src), stores_frag_color{src.stores_frag_color},
+          stores_frag_alpha{src.stores_frag_alpha}, stores_frag_depth{src.stores_frag_depth},
           uses_rescaling_uniform{src.uses_rescaling_uniform},
           uses_typeless_image_writes{src.uses_typeless_image_writes},
           uses_global_memory{src.uses_global_memory},
-          stores_global_memory{src.stores_global_memory},
-          uses_pointer_windows{src.uses_pointer_windows} {}
+          stores_global_memory{src.stores_global_memory} {}
 };
 
 /// Translates a SPIR-V module to MSL. Throws Exception when SPIRV-Cross can't
 /// translate it at all.
 [[nodiscard]] MslShader TranslateSpirvToMsl(const Device& device,
-                                            std::span<const u32> spirv,
+                                            std::span<const uint32_t> spirv,
                                             Shader::Stage stage,
                                             const Shader::Info& info,
                                             const BindingMap& bindings,
@@ -155,7 +125,7 @@ struct CompactStageInfo {
 /// a gather step still has to move each varying to the buffer, offset and stride the
 /// guest asked for.
 [[nodiscard]] MslShader TranslateVertexToCaptureKernel(const Device& device,
-                                                       std::span<const u32> spirv,
+                                                       std::span<const uint32_t> spirv,
                                                        const Shader::Info& info,
                                                        const BindingMap& bindings,
                                                        const FixedPipelineState& state);
@@ -163,27 +133,27 @@ struct CompactStageInfo {
 /// Buffer slot SPIRV-Cross writes a capture kernel's outputs to. Matches
 /// CompilerMSL::Options::shader_output_buffer_index, which we set explicitly instead
 /// of trusting the default to stay this value.
-constexpr u32 CAPTURE_OUTPUT_BUFFER_INDEX = 28;
+constexpr uint32_t CAPTURE_OUTPUT_BUFFER_INDEX = 28;
 
 /// Buffer slot the capture dispatch's flattened index buffer takes. The injected
 /// manual fetch reads it directly as `spvOrder`.
-constexpr u32 CAPTURE_INDEX_BUFFER_INDEX = 29;
+constexpr uint32_t CAPTURE_INDEX_BUFFER_INDEX = 29;
 
 /// Buffer slot holding each vertex stream's size in bytes. Our hand-written
 /// attribute fetch (Metal 4 has no stage-in for kernels) indexes raw memory by a
 /// guest-supplied index and nothing else bounds it. An unchecked read past a stream
 /// can fault the GPU and kill the queue.
-constexpr u32 CAPTURE_LIMITS_BUFFER_INDEX = 30;
+constexpr uint32_t CAPTURE_LIMITS_BUFFER_INDEX = 30;
 
 /// Index into the capture limits buffer of the draw's base vertex, followed by its base
 /// instance. Past the per-stream limits.
-constexpr u32 CAPTURE_DRAW_BASE_SLOT = BindingMap::MAX_BUFFER_SLOTS;
+constexpr uint32_t CAPTURE_DRAW_BASE_SLOT = BindingMap::MAX_BUFFER_SLOTS;
 
 /// Whether slot is one of the three the capture dispatch keeps for itself. All three
 /// sit inside the range vertex streams bind from, so we name them one by one.
 /// Treating everything above the output slot as reserved would drop the
 /// constant-attribute binding, which uses the last legal slot on purpose.
-[[nodiscard]] constexpr bool IsCaptureReservedBufferSlot(u32 slot) noexcept {
+[[nodiscard]] constexpr bool IsCaptureReservedBufferSlot(uint32_t slot) noexcept {
     return slot == CAPTURE_OUTPUT_BUFFER_INDEX || slot == CAPTURE_INDEX_BUFFER_INDEX ||
            slot == CAPTURE_LIMITS_BUFFER_INDEX;
 }
@@ -191,9 +161,20 @@ constexpr u32 CAPTURE_DRAW_BASE_SLOT = BindingMap::MAX_BUFFER_SLOTS;
 /// Compiles MSL source into a Metal library. Returns null and logs on failure.
 [[nodiscard]] Owned<MTL::Library> BuildLibrary(const Device& device, const MslShader& shader);
 
+/// Compiles a shader of host_shaders for Metal, so both renderers run the same one. Resources
+/// keep their Vulkan binding as Metal index, push constants take the buffer at
+/// @p push_constant_index, and the sizes of unsized arrays are read from the buffer at
+/// HOST_SHADER_SIZES_INDEX, one per buffer index. @p specialization replaces the default of
+/// every specialization constant. The entry point is "main0". Returns null and logs on failure.
+[[nodiscard]] Owned<MTL::Library> BuildHostLibrary(const Device& device,
+                                                   std::span<const uint32_t> spirv,
+                                                   const char* name, uint32_t push_constant_index,
+                                                   std::optional<uint32_t> specialization = {});
+constexpr uint32_t HOST_SHADER_SIZES_INDEX = 8;
+
 /// Clears cached Metal libraries (for a specific device registry ID, or all when 0)
 /// so compiled libraries do not retain MTL::Device across game sessions.
-void ClearLibraryCache(u64 device_registry_id = 0);
+void ClearLibraryCache(uint64_t device_registry_id = 0);
 
 /// Looks up the entry point in the library and returns the function object.
 [[nodiscard]] Owned<MTL::Function> GetFunction(MTL::Library* library,
@@ -202,7 +183,7 @@ void ClearLibraryCache(u64 device_registry_id = 0);
 /// Declares one colour attachment on a Metal 4 render pipeline descriptor. MTL4
 /// attachments are set as objects, not mutated in place, so this wraps the
 /// alloc/set/release for callers that only have a format.
-void SetColorAttachment(MTL4::RenderPipelineDescriptor* descriptor, u32 index,
+void SetColorAttachment(MTL4::RenderPipelineDescriptor* descriptor, uint32_t index,
                         MTL::PixelFormat format);
 
 /// Names entry_point in library for a Metal 4 pipeline descriptor. Returns an

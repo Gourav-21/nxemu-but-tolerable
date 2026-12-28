@@ -12,8 +12,8 @@
 
 #include "loader_settings.h"
 #include "system_loader.h"
+#include <module_common/log.h>
 #include <unordered_set>
-#include <yuzu_common/logging/log.h>
 #include <yuzu_common/fs/fs.h>
 #include <yuzu_common/fs/path_util.h>
 
@@ -62,7 +62,7 @@ bool FileSystemController::RegisterProcess(FileSys::ProcessId process_id, FileSy
     return true;
 }
 
-void FileSystemController::SetPackedUpdate(FileSys::ProcessId process_id, FileSys::VirtualFile update_raw, u32 version)
+void FileSystemController::SetPackedUpdate(FileSys::ProcessId process_id, FileSys::VirtualFile update_raw, uint32_t version)
 {
     LOG_TRACE(Service_FS, "Setting packed update for romfs");
 

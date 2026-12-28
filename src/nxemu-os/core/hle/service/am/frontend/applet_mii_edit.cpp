@@ -12,9 +12,9 @@
 #include "core/hle/service/mii/mii.h"
 #include "core/hle/service/mii/mii_manager.h"
 #include "core/hle/service/sm/sm.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/assert_format.h"
+#include "module_common/log.h"
 #include "yuzu_common/string_util.h"
-#include "yuzu_common/assert_format.h"
 #include <optional>
 
 namespace Service::AM::Frontend
@@ -40,7 +40,7 @@ void MiiEdit::Initialize()
     const std::vector<uint8_t> applet_input_data = storage->GetData();
     ASSERT(applet_input_data.size() >= sizeof(MiiEditAppletInputCommon));
 
-    std::memcpy(&applet_input_common, applet_input_data.data(), sizeof(MiiEditAppletInputCommon));
+    ReadArgument(applet_input_common, applet_input_data);
 
     LOG_INFO(Service_AM, "Initializing MiiEdit Applet with MiiEditAppletVersion={} and MiiEditAppletMode={}", applet_input_common.version, applet_input_common.applet_mode);
 
@@ -48,16 +48,16 @@ void MiiEdit::Initialize()
     {
     case MiiEditAppletVersion::Version3:
         ASSERT(applet_input_data.size() == sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV3));
-        std::memcpy(&applet_input_v3, applet_input_data.data() + sizeof(MiiEditAppletInputCommon), sizeof(MiiEditAppletInputV3));
+        ReadArgument(applet_input_v3, applet_input_data, sizeof(MiiEditAppletInputCommon));
         break;
     case MiiEditAppletVersion::Version4:
         ASSERT(applet_input_data.size() == sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV4));
-        std::memcpy(&applet_input_v4, applet_input_data.data() + sizeof(MiiEditAppletInputCommon), sizeof(MiiEditAppletInputV4));
+        ReadArgument(applet_input_v4, applet_input_data, sizeof(MiiEditAppletInputCommon));
         break;
     default:
         UNIMPLEMENTED_MSG("Unknown MiiEditAppletVersion={} with size={}", applet_input_common.version, applet_input_data.size());
         ASSERT(applet_input_data.size() >= sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV4));
-        std::memcpy(&applet_input_v4, applet_input_data.data() + sizeof(MiiEditAppletInputCommon), sizeof(MiiEditAppletInputV4));
+        ReadArgument(applet_input_v4, applet_input_data, sizeof(MiiEditAppletInputCommon));
         break;
     }
 

@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <mutex>
 #include <optional>
 
@@ -32,8 +33,8 @@ public:
     AesCtrStorage(VirtualFile base, const void* key, size_t key_size, const void* iv,
                   size_t iv_size);
 
-    virtual size_t Read(u8* buffer, size_t size, size_t offset) const override;
-    virtual size_t Write(const u8* buffer, size_t size, size_t offset) override;
+    virtual size_t Read(uint8_t* buffer, size_t size, size_t offset) const override;
+    virtual size_t Write(const uint8_t* buffer, size_t size, size_t offset) override;
     virtual size_t GetSize() const override;
 
 private:

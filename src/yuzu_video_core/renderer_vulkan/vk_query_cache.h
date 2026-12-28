@@ -5,6 +5,7 @@
 
 #include <memory>
 
+#include "yuzu_video_core/address_types.h"
 #include "yuzu_video_core/query_cache/query_cache_base.h"
 #include "yuzu_video_core/renderer_vulkan/vk_buffer_cache.h"
 
@@ -63,6 +64,9 @@ public:
 
     template <typename Func>
     void ViewFeedback(Func&& func);
+
+    /// Topology of the last draw
+    [[nodiscard]] Tegra::Engines::Maxwell3D::Regs::PrimitiveTopology DrawTopology() const;
 
 private:
     void HostConditionalRenderingCompareValueImpl(VideoCommon::LookupData object, bool is_equal);

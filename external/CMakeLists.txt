@@ -201,6 +201,11 @@ if(TARGET libzstd_static AND NOT TARGET zstd::zstd)
     add_library(zstd::zstd ALIAS libzstd_static)
 endif()
 
+# Oodle decoder (shaders of Unreal Engine games)
+if(NOT TARGET ooz)
+    add_subdirectory(ooz)
+endif()
+
 # zlib + minizip (nxemu-loader firmware zip extraction)
 # The bundled zlib 1.3.1 CMake temporarily renames its source zconf.h during
 # out-of-source configuration. Restoring that file immediately makes quoted
@@ -208,6 +213,8 @@ endif()
 # such as read/write/lseek are lost. Use the SDK zlib on Apple instead.
 if(APPLE)
     find_package(ZLIB REQUIRED)
+    # Imported targets are only visible in this directory; src/ links zlib too.
+    set_target_properties(ZLIB::ZLIB PROPERTIES IMPORTED_GLOBAL TRUE)
 elseif(NOT TARGET zlibstatic)
     set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "Build zlib example/minigzip programs" FORCE)
     set(ZLIB_BUILD_TESTING OFF CACHE BOOL "Enable Zlib Examples as tests" FORCE)

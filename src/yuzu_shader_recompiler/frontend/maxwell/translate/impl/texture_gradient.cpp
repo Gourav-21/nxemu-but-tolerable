@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/bit_field.h"
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 #include "yuzu_shader_recompiler/frontend/ir/modifiers.h"
 #include "yuzu_shader_recompiler/frontend/maxwell/translate/impl/impl.h"
 
 namespace Shader::Maxwell {
 namespace {
 
-enum class TextureType : u64 {
+enum class TextureType : uint64_t {
     _1D,
     ARRAY_1D,
     _2D,
@@ -42,27 +42,31 @@ Shader::TextureType GetType(TextureType type) {
     throw NotImplementedException("Invalid texture type {}", type);
 }
 
-IR::Value MakeOffset(TranslatorVisitor& v, IR::Reg reg, bool has_lod_clamp) {
+IR::Value MakeOffset(TranslatorVisitor& v, IR::Reg reg, bool has_lod_clamp, uint32_t num_derivatives) {
     const IR::U32 value{v.X(reg)};
-    const u32 base{has_lod_clamp ? 12U : 16U};
+    const uint32_t base{has_lod_clamp ? 12U : 16U};
+    if (num_derivatives == 1) {
+        // A 1D image takes one offset, as TEX's offsets have
+        return v.ir.BitFieldExtract(value, v.ir.Imm32(base), v.ir.Imm32(4), true);
+    }
     return v.ir.CompositeConstruct(
         v.ir.BitFieldExtract(value, v.ir.Imm32(base), v.ir.Imm32(4), true),
         v.ir.BitFieldExtract(value, v.ir.Imm32(base + 4), v.ir.Imm32(4), true));
 }
 
-void Impl(TranslatorVisitor& v, u64 insn, bool is_bindless) {
+void Impl(TranslatorVisitor& v, uint64_t insn, bool is_bindless) {
     union {
-        u64 raw;
-        BitField<49, 1, u64> nodep;
-        BitField<35, 1, u64> aoffi;
-        BitField<50, 1, u64> lc;
+        uint64_t raw;
+        BitField<49, 1, uint64_t> nodep;
+        BitField<35, 1, uint64_t> aoffi;
+        BitField<50, 1, uint64_t> lc;
         BitField<51, 3, IR::Pred> sparse_pred;
         BitField<0, 8, IR::Reg> dest_reg;
         BitField<8, 8, IR::Reg> coord_reg;
         BitField<20, 8, IR::Reg> derivative_reg;
         BitField<28, 3, TextureType> type;
-        BitField<31, 4, u64> mask;
-        BitField<36, 13, u64> cbuf_offset;
+        BitField<31, 4, uint64_t> mask;
+        BitField<36, 13, uint64_t> cbuf_offset;
     } const txd{insn};
 
     const bool has_lod_clamp = txd.lc != 0;
@@ -71,14 +75,14 @@ void Impl(TranslatorVisitor& v, u64 insn, bool is_bindless) {
     }
 
     IR::Value coords;
-    u32 num_derivatives{};
+    uint32_t num_derivatives{};
     IR::Reg base_reg{txd.coord_reg};
     IR::Reg last_reg;
     IR::Value handle;
     if (is_bindless) {
         handle = v.X(base_reg++);
     } else {
-        handle = v.ir.Imm32(static_cast<u32>(txd.cbuf_offset.Value() * 4));
+        handle = v.ir.Imm32(static_cast<uint32_t>(txd.cbuf_offset.Value() * 4));
     }
 
     const auto read_array{[&]() -> IR::F32 {
@@ -134,7 +138,7 @@ void Impl(TranslatorVisitor& v, u64 insn, bool is_bindless) {
 
     IR::Value offset;
     if (txd.aoffi != 0) {
-        offset = MakeOffset(v, last_reg, has_lod_clamp);
+        offset = MakeOffset(v, last_reg, has_lod_clamp, num_derivatives);
     }
 
     IR::F32 lod_clamp;
@@ -142,7 +146,7 @@ void Impl(TranslatorVisitor& v, u64 insn, bool is_bindless) {
         // Lod Clamp is a Fixed Point 4.8, we need to transform it to float.
         // to convert a fixed point, float(value) / float(1 << fixed_point)
         // in this case the fixed_point is 8.
-        const IR::F32 conv4_8fixp_f{v.ir.Imm32(static_cast<f32>(1U << 8))};
+        const IR::F32 conv4_8fixp_f{v.ir.Imm32(static_cast<float>(1U << 8))};
         const IR::F32 fixp_lc{v.ir.ConvertUToF(
             32, 16, v.ir.BitFieldExtract(v.X(last_reg), v.ir.Imm32(20), v.ir.Imm32(12)))};
         lod_clamp = v.ir.FPMul(fixp_lc, conv4_8fixp_f);
@@ -169,11 +173,11 @@ void Impl(TranslatorVisitor& v, u64 insn, bool is_bindless) {
 }
 } // Anonymous namespace
 
-void TranslatorVisitor::TXD(u64 insn) {
+void TranslatorVisitor::TXD(uint64_t insn) {
     Impl(*this, insn, false);
 }
 
-void TranslatorVisitor::TXD_b(u64 insn) {
+void TranslatorVisitor::TXD_b(uint64_t insn) {
     Impl(*this, insn, true);
 }
 

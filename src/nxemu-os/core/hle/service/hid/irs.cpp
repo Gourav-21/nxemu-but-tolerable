@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "core/hle/kernel/svc_results.h"
 #include <algorithm>
 #include <random>
 
@@ -23,7 +24,7 @@
 #include "hid_core/irsensor/moment_processor.h"
 #include "hid_core/irsensor/pointing_processor.h"
 #include "hid_core/irsensor/tera_plugin_processor.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 
 namespace Service::IRS {
 
@@ -134,6 +135,7 @@ Result IRS::RunImageTransferProcessor(
     const Core::IrSensor::PackedImageTransferProcessorConfig& processor_config,
     uint64_t transfer_memory_size, InCopyHandle<Kernel::KTransferMemory> t_mem) {
 
+    R_UNLESS(t_mem, Kernel::ResultInvalidHandle);
     ASSERT_MSG(t_mem->GetSize() == transfer_memory_size, "t_mem has incorrect size");
 
     LOG_INFO(Service_IRS,
@@ -283,6 +285,7 @@ Result IRS::RunImageTransferExProcessor(
     const Core::IrSensor::PackedImageTransferProcessorExConfig& processor_config,
     uint64_t transfer_memory_size, InCopyHandle<Kernel::KTransferMemory> t_mem) {
 
+    R_UNLESS(t_mem, Kernel::ResultInvalidHandle);
     ASSERT_MSG(t_mem->GetSize() == transfer_memory_size, "t_mem has incorrect size");
 
     LOG_INFO(Service_IRS,

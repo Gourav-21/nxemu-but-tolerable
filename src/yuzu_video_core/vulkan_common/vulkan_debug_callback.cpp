@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <string_view>
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 #include "yuzu_video_core/vulkan_common/vulkan_debug_callback.h"
 
 namespace Vulkan {
@@ -12,7 +12,7 @@ VkBool32 DebugUtilCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
                            const VkDebugUtilsMessengerCallbackDataEXT* data,
                            [[maybe_unused]] void* user_data) {
     // Skip logging known false-positive validation errors
-    switch (static_cast<u32>(data->messageIdNumber)) {
+    switch (static_cast<uint32_t>(data->messageIdNumber)) {
 #ifdef ANDROID
     case 0xbf9cf353u: // VUID-vkCmdBindVertexBuffers2-pBuffers-04111
     // The below are due to incorrect reporting of extendedDynamicState

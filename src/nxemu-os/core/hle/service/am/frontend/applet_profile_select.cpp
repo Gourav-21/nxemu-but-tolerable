@@ -9,9 +9,9 @@
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/am/frontend/applet_profile_select.h"
 #include "core/hle/service/am/service/storage.h"
+#include "module_common/assert_format.h"
+#include "module_common/log.h"
 #include "yuzu_common/string_util.h"
-#include "yuzu_common/assert_format.h"
-#include "yuzu_common/logging/log.h"
 
 namespace
 {
@@ -70,12 +70,12 @@ void ProfileSelect::Initialize()
     {
     case ProfileSelectAppletVersion::Version1:
         ASSERT(user_config.size() == sizeof(UiSettingsV1));
-        std::memcpy(&config_old, user_config.data(), sizeof(UiSettingsV1));
+        ReadArgument(config_old, user_config);
         break;
     case ProfileSelectAppletVersion::Version2:
     case ProfileSelectAppletVersion::Version3:
         ASSERT(user_config.size() == sizeof(UiSettings));
-        std::memcpy(&config, user_config.data(), sizeof(UiSettings));
+        ReadArgument(config, user_config);
         break;
     default:
         UNIMPLEMENTED_MSG("Unknown profile_select_version = {}", profile_select_version);

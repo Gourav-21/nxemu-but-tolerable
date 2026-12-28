@@ -1,6 +1,7 @@
 #include "system_loader.h"
 #include "core/loader/nx.h"
 #include "core/file_sys/vfs/backing_read_traffic.h"
+#include <module_common/log.h>
 #include <nxemu-module-spec/cpu.h>
 #include <nxemu-module-spec/system_loader.h>
 #include "core/core.h"
@@ -30,7 +31,7 @@
 #include "rom_info.h"
 #include "yuzu_common/fs/path_util.h"
 #include "common/hex_util.h"
-#include "yuzu_common/common_types.h"
+#include <array>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -46,7 +47,6 @@
 #include <yuzu_common/fs/fs.h>
 #include <yuzu_common/fs/filesystem_interfaces.h>
 #include <yuzu_common/fs/fs_util.h>
-#include <yuzu_common/logging/log.h>
 
 extern IModuleSettings * g_settings;
 extern IModuleNotification * g_notify;
@@ -343,7 +343,7 @@ bool Systemloader::LoadCheats(bool reload)
             continue;
         }
         std::string text(size, '\0');
-        if (file->Read(reinterpret_cast<u8 *>(text.data()), size) != size)
+        if (file->Read(reinterpret_cast<uint8_t *>(text.data()), size) != size)
         {
             LOG_WARNING(Loader, "Could not read cheat file {}", file->GetFullPath());
             if (reload)
@@ -470,7 +470,7 @@ bool Systemloader::PrepareRom(const char * fileName, uint64_t program_id, int32_
         g_settings->SetInt(NXCoreSetting::EmulationState, (int32_t)EmulationState::Stopped);
         return false;
     }
-    std::vector<u8> nacp_data;
+    std::vector<uint8_t> nacp_data;
     std::string display_version;
     FileSys::NACP nacp;
     if (app_loader->ReadControlData(nacp) == LoaderResultStatus::Success)
@@ -707,7 +707,7 @@ IVirtualFile * Systemloader::CreateMemoryFile(const uint8_t * data, uint64_t siz
         return nullptr;
     }
 
-    std::vector<u8> copy;
+    std::vector<uint8_t> copy;
     if (size > 0)
     {
         copy.assign(data, data + size);
@@ -752,7 +752,7 @@ bool Systemloader::GetActiveProgramContent(uint64_t program_id, ActiveProgramCon
 {
     out = {};
     if (!impl->m_appLoader) return false;
-    u64 loaded_id{};
+    uint64_t loaded_id{};
     if (impl->m_appLoader->ReadProgramId(loaded_id) != LoaderResultStatus::Success || loaded_id != program_id) return false;
     if (Loader::AppLoader_NX * nx_loader = impl->NxLoader())
         return nx_loader->ActiveContent(out);
@@ -889,7 +889,7 @@ LoaderResultStatus Systemloader::GetPMControlData(uint64_t program_id, uint8_t *
         return LoaderResultStatus::ErrorNoControl;
     }
     static_assert(sizeof(FileSys::RawNACP) == ApplicationControlData::NacpSize);
-    const std::vector<u8> nacp = metadata.first->GetRawBytes();
+    const std::vector<uint8_t> nacp = metadata.first->GetRawBytes();
     const FileSys::VirtualFile & icon = metadata.second;
     return ReadApplicationControlData(nacp, icon != nullptr ? icon->GetSize() : 0,
         [&icon](uint8_t * destination, uint64_t size) {

@@ -17,8 +17,8 @@ namespace {
 class SoftwareDecryptor final : public AesCtrCounterExtendedStorage::IDecryptor {
 public:
     virtual void Decrypt(
-        u8* buf, size_t buf_size, const std::array<u8, AesCtrCounterExtendedStorage::KeySize>& key,
-        const std::array<u8, AesCtrCounterExtendedStorage::IvSize>& iv) override final;
+        uint8_t* buf, size_t buf_size, const std::array<uint8_t, AesCtrCounterExtendedStorage::KeySize>& key,
+        const std::array<uint8_t, AesCtrCounterExtendedStorage::IvSize>& iv) override final;
 };
 
 } // namespace
@@ -30,7 +30,7 @@ Result AesCtrCounterExtendedStorage::CreateSoftwareDecryptor(std::unique_ptr<IDe
     R_SUCCEED();
 }
 
-Result AesCtrCounterExtendedStorage::Initialize(const void* key, size_t key_size, u32 secure_value,
+Result AesCtrCounterExtendedStorage::Initialize(const void* key, size_t key_size, uint32_t secure_value,
                                                 VirtualFile data_storage,
                                                 VirtualFile table_storage) {
     // Read and verify the bucket tree header.
@@ -39,10 +39,10 @@ Result AesCtrCounterExtendedStorage::Initialize(const void* key, size_t key_size
     R_TRY(header.Verify());
 
     // Determine extents.
-    const s64 node_storage_size = QueryNodeStorageSize(header.entry_count);
-    const s64 entry_storage_size = QueryEntryStorageSize(header.entry_count);
-    const s64 node_storage_offset = QueryHeaderStorageSize();
-    const s64 entry_storage_offset = node_storage_offset + node_storage_size;
+    const int64_t node_storage_size = QueryNodeStorageSize(header.entry_count);
+    const int64_t entry_storage_size = QueryEntryStorageSize(header.entry_count);
+    const int64_t node_storage_offset = QueryHeaderStorageSize();
+    const int64_t entry_storage_offset = node_storage_offset + node_storage_size;
 
     // Create a software decryptor.
     std::unique_ptr<IDecryptor> sw_decryptor;
@@ -56,10 +56,10 @@ Result AesCtrCounterExtendedStorage::Initialize(const void* key, size_t key_size
         header.entry_count, std::move(sw_decryptor)));
 }
 
-Result AesCtrCounterExtendedStorage::Initialize(const void* key, size_t key_size, u32 secure_value,
-                                                s64 counter_offset, VirtualFile data_storage,
+Result AesCtrCounterExtendedStorage::Initialize(const void* key, size_t key_size, uint32_t secure_value,
+                                                int64_t counter_offset, VirtualFile data_storage,
                                                 VirtualFile node_storage, VirtualFile entry_storage,
-                                                s32 entry_count,
+                                                int32_t entry_count,
                                                 std::unique_ptr<IDecryptor>&& decryptor) {
     // Validate preconditions.
     ASSERT(key != nullptr);
@@ -92,8 +92,8 @@ void AesCtrCounterExtendedStorage::Finalize() {
     }
 }
 
-Result AesCtrCounterExtendedStorage::GetEntryList(Entry* out_entries, s32* out_entry_count,
-                                                  s32 entry_count, s64 offset, s64 size) {
+Result AesCtrCounterExtendedStorage::GetEntryList(Entry* out_entries, int32_t* out_entry_count,
+                                                  int32_t entry_count, int64_t offset, int64_t size) {
     // Validate pre-conditions.
     ASSERT(offset >= 0);
     ASSERT(size >= 0);
@@ -119,14 +119,14 @@ Result AesCtrCounterExtendedStorage::GetEntryList(Entry* out_entries, s32* out_e
     BucketTree::Visitor visitor;
     R_TRY(m_table.Find(std::addressof(visitor), offset));
     {
-        const s64 entry_offset = visitor.Get<Entry>()->GetOffset();
+        const int64_t entry_offset = visitor.Get<Entry>()->GetOffset();
         R_UNLESS(0 <= entry_offset && table_offsets.IsInclude(entry_offset),
                  ResultInvalidAesCtrCounterExtendedEntryOffset);
     }
 
     // Prepare to loop over entries.
-    const s64 end_offset = offset + static_cast<s64>(size);
-    s32 count = 0;
+    const int64_t end_offset = offset + static_cast<int64_t>(size);
+    int32_t count = 0;
 
     AesCtrCounterExtendedStorage::Entry cur_entry = *visitor.Get<Entry>();
     while (cur_entry.GetOffset() < end_offset) {
@@ -154,7 +154,7 @@ Result AesCtrCounterExtendedStorage::GetEntryList(Entry* out_entries, s32* out_e
     R_SUCCEED();
 }
 
-size_t AesCtrCounterExtendedStorage::Read(u8* buffer, size_t size, size_t offset) const {
+size_t AesCtrCounterExtendedStorage::Read(uint8_t* buffer, size_t size, size_t offset) const {
     // Validate preconditions.
     ASSERT(this->IsInitialized());
 
@@ -180,25 +180,25 @@ size_t AesCtrCounterExtendedStorage::Read(u8* buffer, size_t size, size_t offset
     BucketTree::Visitor visitor;
     ASSERT(R_SUCCEEDED(m_table.Find(std::addressof(visitor), offset)));
     {
-        const s64 entry_offset = visitor.Get<Entry>()->GetOffset();
+        const int64_t entry_offset = visitor.Get<Entry>()->GetOffset();
         ASSERT(Common::IsAligned(entry_offset, BlockSize));
         ASSERT(0 <= entry_offset && table_offsets.IsInclude(entry_offset));
     }
 
     // Prepare to read in chunks.
-    u8* cur_data = static_cast<u8*>(buffer);
+    uint8_t* cur_data = static_cast<uint8_t*>(buffer);
     size_t cur_offset = offset;
-    const size_t end_offset = offset + static_cast<s64>(size);
+    const size_t end_offset = offset + static_cast<int64_t>(size);
 
     while (cur_offset < end_offset) {
         const AesCtrCounterExtendedStorage::Entry cur_entry = *visitor.Get<Entry>();
 
         // Get and validate the entry's offset.
-        const s64 cur_entry_offset = cur_entry.GetOffset();
+        const int64_t cur_entry_offset = cur_entry.GetOffset();
         ASSERT(static_cast<size_t>(cur_entry_offset) <= cur_offset);
 
         // Get and validate the next entry offset.
-        s64 next_entry_offset;
+        int64_t next_entry_offset;
         if (visitor.CanMoveNext()) {
             ASSERT(R_SUCCEEDED(visitor.MoveNext()));
             next_entry_offset = visitor.Get<Entry>()->GetOffset();
@@ -240,9 +240,9 @@ size_t AesCtrCounterExtendedStorage::Read(u8* buffer, size_t size, size_t offset
     return size;
 }
 
-void SoftwareDecryptor::Decrypt(u8* buf, size_t buf_size,
-                                const std::array<u8, AesCtrCounterExtendedStorage::KeySize>& key,
-                                const std::array<u8, AesCtrCounterExtendedStorage::IvSize>& iv) {
+void SoftwareDecryptor::Decrypt(uint8_t* buf, size_t buf_size,
+                                const std::array<uint8_t, AesCtrCounterExtendedStorage::KeySize>& key,
+                                const std::array<uint8_t, AesCtrCounterExtendedStorage::IvSize>& iv) {
     Core::Crypto::AESCipher<Core::Crypto::Key128> cipher(key, Core::Crypto::Mode::CTR);
     cipher.SetIV(iv);
     cipher.Transcode(buf, buf_size, buf, Core::Crypto::Op::Decrypt);

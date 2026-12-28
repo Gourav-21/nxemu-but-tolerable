@@ -9,7 +9,7 @@
 #include "core/hle/service/npns/npns.h"
 #include "core/hle/service/server_manager.h"
 #include "core/hle/service/service.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 
 namespace Service::NPNS {
 
@@ -95,7 +95,7 @@ public:
         // clang-format off
         static const FunctionInfo functions[] = {
             {1, nullptr, "ListenAll"},
-            {2, nullptr, "ListenTo"},
+            {2, C<&INpnsUser::ListenTo>, "ListenTo"},
             {3, nullptr, "Receive"},
             {4, nullptr, "ReceiveRaw"},
             {5, nullptr, "GetReceiveEvent"},
@@ -118,6 +118,12 @@ public:
         // clang-format on
 
         RegisterHandlers(functions);
+    }
+
+private:
+    Result ListenTo(uint64_t program_id) {
+        LOG_WARNING(Service_NPNS, "(STUBBED) called, program_id={:016X}", program_id);
+        R_SUCCEED();
     }
 };
 

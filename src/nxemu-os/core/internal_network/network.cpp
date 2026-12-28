@@ -25,14 +25,14 @@
 #error "Unimplemented platform"
 #endif
 
-#include "yuzu_common/assert_format.h"
 #include <array>
 #include <cstdint>
 #include "common/expected.h"
-#include "yuzu_common/logging/log.h"
 #include "core/internal_network/network.h"
 #include "core/internal_network/network_interface.h"
 #include "core/internal_network/sockets.h"
+#include "module_common/assert_format.h"
+#include "module_common/log.h"
 #include "network/network.h"
 
 namespace Network {
@@ -102,6 +102,10 @@ sockaddr TranslateFromSockAddrIn(SockAddrIn input) {
     sockaddr addr;
     std::memcpy(&addr, &result, sizeof(addr));
     return addr;
+}
+
+DWORD MakeTimeout(uint32_t timeout_ms) {
+    return timeout_ms;
 }
 
 LINGER MakeLinger(bool enable, uint32_t linger_value) {
@@ -241,6 +245,13 @@ int WSAPoll(WSAPOLLFD* fds, ULONG nfds, int timeout) {
 
 int closesocket(SOCKET fd) {
     return close(fd);
+}
+
+timeval MakeTimeout(uint32_t timeout_ms) {
+    timeval value{};
+    value.tv_sec = timeout_ms / 1000;
+    value.tv_usec = (timeout_ms % 1000) * 1000;
+    return value;
 }
 
 linger MakeLinger(bool enable, uint32_t linger_value) {
@@ -920,11 +931,11 @@ Errno Socket::SetRcvBuf(uint32_t value) {
 }
 
 Errno Socket::SetSndTimeo(uint32_t value) {
-    return SetSockOpt(fd, SO_SNDTIMEO, value);
+    return SetSockOpt(fd, SO_SNDTIMEO, MakeTimeout(value));
 }
 
 Errno Socket::SetRcvTimeo(uint32_t value) {
-    return SetSockOpt(fd, SO_RCVTIMEO, value);
+    return SetSockOpt(fd, SO_RCVTIMEO, MakeTimeout(value));
 }
 
 Errno Socket::SetNonBlock(bool enable) {

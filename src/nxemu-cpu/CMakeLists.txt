@@ -365,19 +365,23 @@ if(ARCHITECTURE_x86_64)
         aot/aot_profiler.cpp
         aot/aot_runtime.h
         aot/aot_runtime.cpp
-        aot/aot_abi_scan.h
         aot/aot_fault_site.h
+        aot/aot_float_trap.h
         aot/aot_fp_helpers.h
         aot/aot_ir_interp.h
         aot/aot_ir_types.h
+        aot/aot_flag_chain.h
         aot/aot_compiler.h
         aot/aot_compiler.cpp
         aot/aot_func_ir.cpp
         aot/aot_ssa_opt.cpp
         aot/aot_x64_internal.h
         aot/aot_x64_pins.cpp
+        aot/aot_x64_edges.cpp
+        aot/aot_x64_nan.cpp
         aot/aot_x64_prepare.cpp
         aot/aot_x64_lower.cpp
+        aot/aot_x64_vector.cpp
         aot/aot_op_helpers.cpp
         aot/aot_x64_backend.cpp
         aot/local_branch.h
@@ -556,6 +560,7 @@ if(ARCHITECTURE_arm64)
             nce/patcher.h
             nce/signal_chain.cpp
             nce/signal_chain.h
+            nce/vector_register.h
             nce/visitor_base.h
         )
     elseif(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -569,6 +574,7 @@ if(ARCHITECTURE_arm64)
             nce/decode.cpp
             nce/decode.h
             nce/guest_context.h
+            nce/host_pointer_auth.h
             nce/instructions.h
             nce/interpreter_visitor.cpp
             nce/interpreter_visitor.h
@@ -576,6 +582,7 @@ if(ARCHITECTURE_arm64)
             nce/patcher.h
             nce/signal_chain.cpp
             nce/signal_chain.h
+            nce/vector_register.h
             nce/visitor_base.h
         )
     else()
@@ -629,7 +636,7 @@ target_link_libraries(nxemu-cpu PRIVATE
     fmt
     merry::mcl
     yuzu_common
-    yuzu_module_setup
+    module_common
 )
 # dladdr names the module file for the AOT cache build hash
 target_link_libraries(nxemu-cpu PRIVATE ${CMAKE_DL_LIBS})

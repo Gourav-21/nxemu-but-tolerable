@@ -14,7 +14,7 @@
 
 #include <nxemu-module-spec/cpu.h>
 #include "nce/guest_context.h"
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 
 namespace Core {
 
@@ -103,6 +103,7 @@ public:
     static void BreakFromRunCodeSignalHandler(int sig, void * info, void * raw_context);
     static void GuestAlignmentFaultSignalHandler(int sig, void * info, void * raw_context);
     static void GuestAccessFaultSignalHandler(int sig, void * info, void * raw_context);
+    static void GuestIllegalInstructionSignalHandler(int sig, void * info, void * raw_context);
 
     static void LockThreadParameters(void * tpidr);
     static void UnlockThreadParameters(void * tpidr);
@@ -113,8 +114,10 @@ private:
     static bool HandleFailedGuestFault(GuestContext * ctx, void * info, void * raw_context);
     static bool HandleGuestAlignmentFault(GuestContext * ctx, void * info, void * raw_context);
     static bool HandleGuestAccessFault(GuestContext * ctx, void * info, void * raw_context);
+    static bool HandleGuestIllegalInstruction(GuestContext * ctx, void * info, void * raw_context);
     static void HandleHostAlignmentFault(int sig, void * info, void * raw_context);
     static void HandleHostAccessFault(int sig, void * info, void * raw_context);
+    static void HandleHostIllegalInstruction(int sig, void * info, void * raw_context);
 
 public:
     ICoreSystem & m_system;
@@ -125,7 +128,7 @@ public:
     GuestContext m_guest_ctx{};
     IKernelThread * m_running_thread{};
 
-    std::unique_ptr<u8[]> m_stack{};
+    std::unique_ptr<uint8_t[]> m_stack{};
 };
 #endif
 

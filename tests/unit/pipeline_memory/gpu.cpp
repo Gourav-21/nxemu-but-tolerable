@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native Vulkan test; embedded SPIR-V: #version 450, layout(local_size_x=1) in; void main() {}
+#include "module_common/log.h"
 #include "nxemu-video/video_settings.h"
 #include "common/dynamic_library.h"
-#include "yuzu_common/logging/log.h"
 #include "yuzu_video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "yuzu_video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "yuzu_video_core/renderer_vulkan/vk_scheduler.h"
@@ -102,7 +102,7 @@ int main(int argc, char** argv) {
         original_create = dld.vkCreateComputePipelines;
         dld.vkDestroyShaderModule = DestroyModule;
         dld.vkCreateComputePipelines = CreatePipeline;
-        constexpr u32 code[]{
+        constexpr uint32_t code[]{
             0x7230203, 0x10000, 0x8000b, 0xa, 0x0, 0x20011, 0x1, 0x6000b,
             0x1, 0x4c534c47, 0x6474732e, 0x3035342e, 0x0, 0x3000e, 0x0, 0x1,
             0x5000f, 0x5, 0x4, 0x6e69616d, 0x0, 0x60010, 0x4, 0x11,

@@ -8,12 +8,12 @@
 
 #include <boost/range/algorithm_ext/erase.hpp>
 
-#include "yuzu_common/assert_format.h"
 #include "common/scope_exit.h"
+#include "module_common/assert_format.h"
+#include "module_common/log.h"
 #include "yuzu_common/common_funcs.h"
 #include <cstdint>
 #include "yuzu_common/guest_memory.h"
-#include "yuzu_common/logging/log.h"
 #include "common/scratch_buffer.h"
 #include "core/hle/kernel/k_auto_object.h"
 #include "core/hle/kernel/k_handle_table.h"
@@ -597,6 +597,18 @@ std::size_t HLERequestContext::GetWriteBufferSize(std::size_t buffer_index) cons
         return BufferDescriptorC()[buffer_index].Size();
     }
     return 0;
+}
+
+void HLERequestContext::LoadWriteBuffer(void* buffer, std::size_t size,
+                                        std::size_t buffer_index) const {
+    if (size == 0) {
+        return;
+    }
+    const bool is_buffer_b{BufferDescriptorB().size() > buffer_index &&
+                           BufferDescriptorB()[buffer_index].Size()};
+    const uint64_t address{is_buffer_b ? BufferDescriptorB()[buffer_index].Address()
+                                  : BufferDescriptorC()[buffer_index].Address()};
+    memory.ReadBlockUnsafe(address, buffer, size);
 }
 
 bool HLERequestContext::CanReadBuffer(std::size_t buffer_index) const {

@@ -10,6 +10,7 @@ add_library(common STATIC
     path.cpp
     path_finder.cpp
     platform.cpp
+    process_barrier.cpp
     sha256.cpp
     shell_open.cpp
     spin_lock.cpp
@@ -45,3 +46,5 @@ endif()
 
 target_link_libraries(common PUBLIC stb::headers Boost::headers fmt::fmt Threads::Threads)
 target_link_libraries(common PRIVATE zstd::zstd ${CMAKE_DL_LIBS})
+
+nxemu_check_format(common)

@@ -8,7 +8,7 @@
 #include <vector>
 #include "core/crypto/key_manager.h"
 #include "yuzu_common/common_funcs.h"
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 #include "common/swap.h"
 #include "core/file_sys/vfs/vfs.h"
 
@@ -17,7 +17,7 @@ namespace FileSys {
 class NCA;
 
 struct NAXHeader {
-    std::array<u8, 0x20> hmac;
+    std::array<uint8_t, 0x20> hmac;
     u64_le magic;
     std::array<Core::Crypto::Key128, 2> key_area;
     u64_le file_size;
@@ -25,7 +25,7 @@ struct NAXHeader {
 };
 static_assert(sizeof(NAXHeader) == 0x80, "NAXHeader has incorrect size.");
 
-enum class NAXContentType : u8 {
+enum class NAXContentType : uint8_t {
     Save = 0,
     NCA = 1,
 };
@@ -33,7 +33,7 @@ enum class NAXContentType : u8 {
 class NAX : public ReadOnlyVfsDirectory {
 public:
     explicit NAX(VirtualFile file);
-    explicit NAX(VirtualFile file, std::array<u8, 0x10> nca_id);
+    explicit NAX(VirtualFile file, std::array<uint8_t, 0x10> nca_id);
     ~NAX() override;
 
     LoaderResultStatus GetStatus() const;

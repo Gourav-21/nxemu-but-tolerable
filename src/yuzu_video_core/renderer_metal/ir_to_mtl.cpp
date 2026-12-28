@@ -3,12 +3,12 @@
 
 #include <atomic>
 
-#include "yuzu_common/logging/log.h"
 #include "yuzu_video_core/renderer_metal/ir_to_mtl.h"
+#include "module_common/log.h"
 
 namespace Metal::IrToMTL {
 
-MTL::VertexFormat VertexFormat(IR::VertexLayout layout, IR::VertexNumeric numeric) {
+MTL::VertexFormat VertexFormat(IR::VertexLayout layout, IR::VertexNumeric numeric, bool bgra) {
     using Layout = IR::VertexLayout;
     using Numeric = IR::VertexNumeric;
 
@@ -44,7 +44,9 @@ MTL::VertexFormat VertexFormat(IR::VertexLayout layout, IR::VertexNumeric numeri
     case Layout::R8G8B8A8:
     case Layout::X8B8G8R8:
         switch (numeric) {
-        case Numeric::UNorm: return MTL::VertexFormatUChar4Normalized;
+        case Numeric::UNorm:
+            return bgra ? MTL::VertexFormatUChar4Normalized_BGRA
+                        : MTL::VertexFormatUChar4Normalized;
         case Numeric::SNorm: return MTL::VertexFormatChar4Normalized;
         case Numeric::UInt: case Numeric::UScaled: return MTL::VertexFormatUChar4;
         case Numeric::SInt: case Numeric::SScaled: return MTL::VertexFormatChar4;
@@ -161,15 +163,15 @@ MTL::VertexFormat VertexFormat(IR::VertexLayout layout, IR::VertexNumeric numeri
 
     // Worth a warning: the caller drops the attribute entirely, so a dropped
     // position collapses the mesh to the origin.
-    static std::atomic<u32> reported{0};
+    static std::atomic<uint32_t> reported{0};
     if (reported++ < 8) {
         LOG_WARNING(Render_Metal, "Unsupported vertex format: layout {} numeric {}",
-                    static_cast<u32>(layout), static_cast<u32>(numeric));
+                    static_cast<uint32_t>(layout), static_cast<uint32_t>(numeric));
     }
     return MTL::VertexFormatInvalid;
 }
 
-u32 VertexFormatSize(MTL::VertexFormat format) {
+uint32_t VertexFormatSize(MTL::VertexFormat format) {
     switch (format) {
     case MTL::VertexFormatUChar:
     case MTL::VertexFormatChar:
@@ -253,7 +255,7 @@ MTL::PrimitiveType PrimitiveTopology(IR::Topology topology) {
         // Metal has no fans, loops, adjacency primitives or quads, these get
         // rewritten into triangle or line lists before the draw.
         LOG_DEBUG(Render_Metal, "Topology {} needs index conversion",
-                  static_cast<u32>(topology));
+                  static_cast<uint32_t>(topology));
         return MTL::PrimitiveTypeTriangle;
     }
 }

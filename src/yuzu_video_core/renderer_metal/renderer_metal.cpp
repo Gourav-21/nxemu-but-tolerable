@@ -12,11 +12,12 @@
 #include <string>
 #include <vector>
 
+#include "module_common/log.h"
 #include "yuzu_common/fs/fs.h"
 #include "yuzu_common/fs/path_util.h"
-#include "yuzu_common/logging/log.h"
 #include "video_settings.h"
 #include "frontend/emu_window.h"
+#include "yuzu_video_core/address_types.h"
 #include "yuzu_video_core/capture.h"
 #include "yuzu_video_core/framebuffer_config.h"
 #include "yuzu_video_core/present.h"
@@ -30,7 +31,7 @@ RendererMetal::RendererMetal(Core::Frontend::EmuWindow& emu_window,
                              Tegra::MaxwellDeviceMemoryManager& device_memory, Tegra::GPU& gpu,
                              Vulkan::Display& display)
     : RendererBase(emu_window), m_gpu{gpu},
-      m_device{static_cast<u32>(videoSettings.vulkan_device)}, m_memory_allocator{m_device},
+      m_device{static_cast<uint32_t>(videoSettings.vulkan_device)}, m_memory_allocator{m_device},
       m_scheduler{m_device}, m_staging_pool{m_device, m_memory_allocator, m_scheduler},
       m_bridge{display, m_device, m_scheduler, emu_window},
       m_rasterizer{gpu,           device_memory, m_device,
@@ -54,25 +55,25 @@ MTL::Texture* RendererMetal::UploadFramebuffer(const Tegra::FramebufferConfig& c
     const FormatInfo format_info = SurfaceFormat(m_device, pixel_format);
     if (format_info.support == FormatSupport::Unsupported) {
         LOG_DEBUG(Render_Metal, "Unsupported framebuffer format {}",
-                  static_cast<u32>(config.pixel_format));
+                  static_cast<uint32_t>(config.pixel_format));
         return nullptr;
     }
 
-    const u32 bytes_per_pixel = VideoCore::Surface::BytesPerBlock(pixel_format);
+    const uint32_t bytes_per_pixel = VideoCore::Surface::BytesPerBlock(pixel_format);
 
     // The guest buffer is block-linear, so its footprint is NOT stride * height *
     // bpp. Reading only the linear size truncates the source.
-    constexpr u32 BLOCK_HEIGHT_LOG2 = 4;
-    const u64 tiled_size = Tegra::Texture::CalculateSize(true, bytes_per_pixel, config.stride,
+    constexpr uint32_t BLOCK_HEIGHT_LOG2 = 4;
+    const uint64_t tiled_size = Tegra::Texture::CalculateSize(true, bytes_per_pixel, config.stride,
                                                          config.height, 1, BLOCK_HEIGHT_LOG2, 0);
-    const u64 linear_size = static_cast<u64>(config.width) * config.height * bytes_per_pixel;
+    const uint64_t linear_size = static_cast<uint64_t>(config.width) * config.height * bytes_per_pixel;
     if (tiled_size == 0 || linear_size == 0) {
         return nullptr;
     }
 
     // GetPointer, not ReadBlockUnsafe: the latter does not see the display
     // buffer's backing and returns all zeros for this address.
-    const u8* const host_ptr = m_device_memory.GetPointer<u8>(framebuffer_addr);
+    const uint8_t* const host_ptr = m_device_memory.GetPointer<uint8_t>(framebuffer_addr);
     if (host_ptr == nullptr) {
         return nullptr;
     }
@@ -110,8 +111,8 @@ MTL::Texture* RendererMetal::UploadFramebuffer(const Tegra::FramebufferConfig& c
 
     m_framebuffer_staging.resize_destructive(linear_size);
     Tegra::Texture::UnswizzleTexture(
-        std::span<u8>(m_framebuffer_staging.data(), linear_size),
-        std::span<const u8>(host_ptr, tiled_size), bytes_per_pixel, config.width, config.height, 1,
+        std::span<uint8_t>(m_framebuffer_staging.data(), linear_size),
+        std::span<const uint8_t>(host_ptr, tiled_size), bytes_per_pixel, config.width, config.height, 1,
         BLOCK_HEIGHT_LOG2, 0);
 
     // Rotate rather than block: replaceRegion writes host memory the GPU may still
@@ -157,12 +158,11 @@ void RendererMetal::Composite(std::span<const Tegra::FramebufferConfig> framebuf
         return;
     }
 
-    if (HoldIncompleteFrame()) {
+    if (m_incomplete_frames.Hold(m_rasterizer.TakeFrameDraws())) {
         m_scheduler.Record([](CommandContext& context) { context.EndEncoding(); });
         m_scheduler.Flush();
         return;
     }
-    m_presented_once = true;
 
     const Layout::FramebufferLayout& layout = render_window.GetFramebufferLayout();
     if (layout.width == 0 || layout.height == 0) {
@@ -173,8 +173,8 @@ void RendererMetal::Composite(std::span<const Tegra::FramebufferConfig> framebuf
         return;
     }
     MTL::Texture* const target = m_bridge.Texture(frame);
-    const u32 width = static_cast<u32>(target->width());
-    const u32 height = static_cast<u32>(target->height());
+    const uint32_t width = static_cast<uint32_t>(target->width());
+    const uint32_t height = static_cast<uint32_t>(target->height());
 
     // Bottom layer first. Library applets (the software keyboard above all) are
     // composited by nvnflinger as their own layer on top of the game's.
@@ -182,11 +182,11 @@ void RendererMetal::Composite(std::span<const Tegra::FramebufferConfig> framebuf
     // Feeds the status bar's resolution readout, as the Vulkan present path does.
     VideoCore::BeginFsrFrame(videoSettings.fsr_sharpening_slider, videoSettings.cas_sharpening_slider,
                              static_cast<unsigned>(videoSettings.scaling_filter), 0);
-    const u32 screen_width = layout.screen.GetWidth();
-    const u32 screen_height = layout.screen.GetHeight();
+    const uint32_t screen_width = layout.screen.GetWidth();
+    const uint32_t screen_height = layout.screen.GetHeight();
     for (const Tegra::FramebufferConfig& config : framebuffers) {
-        u32 guest_width = 0;
-        u32 guest_height = 0;
+        uint32_t guest_width = 0;
+        uint32_t guest_height = 0;
         MTL::Texture* source =
             m_rasterizer.GetFramebufferTexture(config, &guest_width, &guest_height);
         if (source == nullptr) {
@@ -198,20 +198,20 @@ void RendererMetal::Composite(std::span<const Tegra::FramebufferConfig> framebuf
         // The guest's crop_rect is the authority on what is on screen (it narrows
         // rather than shrinking the buffer across a docked/handheld switch) and it
         // carries the transform flags. Pass the guest extent, not the texture's.
-        const Common::Rectangle<f32> crop = Tegra::NormalizeCrop(
-            config, guest_width != 0 ? guest_width : static_cast<u32>(source->width()),
-            guest_height != 0 ? guest_height : static_cast<u32>(source->height()));
+        const Common::Rectangle<float> crop = Tegra::NormalizeCrop(
+            config, guest_width != 0 ? guest_width : static_cast<uint32_t>(source->width()),
+            guest_height != 0 ? guest_height : static_cast<uint32_t>(source->height()));
 
         // The first layer that resolves owns the frame, whatever its index: if
         // layer 0's lookup missed, layer 1 still has to clear rather than blend
         // onto undefined contents. layout.screen is what letterboxes.
         if (!drew_any) {
             // The source texture is at the scaled resolution, the crop is normalized.
-            const u32 source_width = static_cast<u32>(source->width());
-            const u32 source_height = static_cast<u32>(source->height());
+            const uint32_t source_width = static_cast<uint32_t>(source->width());
+            const uint32_t source_height = static_cast<uint32_t>(source->height());
             VideoCore::NotePresentInput(source_width, source_height,
-                static_cast<unsigned>(std::lround(std::abs(crop.right - crop.left) * static_cast<f32>(source_width))),
-                static_cast<unsigned>(std::lround(std::abs(crop.bottom - crop.top) * static_cast<f32>(source_height))));
+                static_cast<unsigned>(std::lround(std::abs(crop.right - crop.left) * static_cast<float>(source_width))),
+                static_cast<unsigned>(std::lround(std::abs(crop.bottom - crop.top) * static_cast<float>(source_height))));
             const PresentScaleSelection selection =
                 ResolvePresentScale(GetScalingFilter(), GetDownscalingFilter() != 0, source_width,
                                     source_height, crop, screen_width, screen_height);
@@ -219,7 +219,9 @@ void RendererMetal::Composite(std::span<const Tegra::FramebufferConfig> framebuf
                                             static_cast<unsigned>(selection.mode));
         }
         m_blit_screen.Draw(source, target, width, height, crop.left, crop.top, crop.right,
-                           crop.bottom, config.blending, !drew_any, layout.screen);
+                           crop.bottom, config.blending, !drew_any, layout.screen,
+                           /*apply_post_processing=*/true,
+                           config.transform_flags);
         drew_any = true;
     }
     VideoCore::PublishPresentationStatus(false, screen_width, screen_height,
@@ -239,7 +241,7 @@ void RendererMetal::Composite(std::span<const Tegra::FramebufferConfig> framebuf
 
     m_scheduler.Record([](CommandContext& context) { context.EndEncoding(); });
     frame->frame_interval_ns = framebuffers.front().frame_interval_ns;
-    const u64 tick = m_scheduler.Flush();
+    const uint64_t tick = m_scheduler.Flush();
 
     const Core::Frontend::EmuWindow::WindowSystemInfo window = render_window.GetWindowInfo();
     m_bridge.Present(frame, tick, window);
@@ -258,39 +260,13 @@ void RendererMetal::Composite(std::span<const Tegra::FramebufferConfig> framebuf
     RenderScreenshot(framebuffers);
 }
 
-bool RendererMetal::HoldIncompleteFrame() {
-    // A scene that just loaded compiles many pipelines at once, and its first frames miss many
-    // draws. Those frames are not shown: the screen keeps the previous frame, often the
-    // transition, while emulation goes on. During play, a few missing draws are better than a
-    // frozen screen, so frames are held only right after a scene change, and never for long.
-    constexpr std::chrono::milliseconds scene_change_window{1000};
-    constexpr std::chrono::milliseconds max_hold{1500};
-    constexpr u32 incomplete_percent = 10;
-    const RasterizerMetal::FrameDraws draws = m_rasterizer.TakeFrameDraws();
-    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-    if (draws.new_render_targets) {
-        m_last_new_render_target = now;
-    }
-    const bool incomplete =
-        draws.skipped > 0 && draws.skipped * 100 >= draws.total * incomplete_percent;
-    if (!incomplete) {
-        m_incomplete_since.reset();
-    } else if (!m_incomplete_since) {
-        m_incomplete_since = now;
-        m_hold_incomplete =
-            m_last_new_render_target && now - *m_last_new_render_target < scene_change_window;
-    }
-    return incomplete && m_hold_incomplete && m_presented_once &&
-           now - *m_incomplete_since < max_hold;
-}
-
 void RendererMetal::RenderScreenshot(std::span<const Tegra::FramebufferConfig> framebuffers) {
     if (!renderer_settings.screenshot_requested) {
         return;
     }
     const Layout::FramebufferLayout& layout = renderer_settings.screenshot_framebuffer_layout;
-    const u32 width = layout.width;
-    const u32 height = layout.height;
+    const uint32_t width = layout.width;
+    const uint32_t height = layout.height;
     // The callback's argument is invert_y, not success, so a failed capture is dropped.
     const auto fail = [this] {
         LOG_WARNING(Render_Metal, "Screenshot could not be captured");
@@ -309,8 +285,8 @@ void RendererMetal::RenderScreenshot(std::span<const Tegra::FramebufferConfig> f
         }
         MTL::TextureDescriptor* descriptor = MTL::TextureDescriptor::alloc()->init();
         descriptor->setTextureType(MTL::TextureType2D);
-        // sRGB like the drawable, so the bytes read back are the ones that are displayed.
-        descriptor->setPixelFormat(MTL::PixelFormatBGRA8Unorm_sRGB);
+        // Like the display's frames, so the bytes read back are the ones that are displayed.
+        descriptor->setPixelFormat(MTL::PixelFormatBGRA8Unorm);
         descriptor->setWidth(width);
         descriptor->setHeight(height);
         descriptor->setMipmapLevelCount(1);
@@ -318,7 +294,7 @@ void RendererMetal::RenderScreenshot(std::span<const Tegra::FramebufferConfig> f
         m_screenshot_texture = m_memory_allocator.CreateTexture(descriptor, MemoryUsage::DeviceLocal);
         descriptor->release();
         m_screenshot_readback =
-            m_memory_allocator.CreateBuffer(u64{width} * height * 4, MemoryUsage::Download);
+            m_memory_allocator.CreateBuffer(uint64_t{width} * height * 4, MemoryUsage::Download);
         if (!m_screenshot_texture || !m_screenshot_readback) {
             if (m_screenshot_texture) {
                 m_device.RemoveResidentAllocation(m_screenshot_texture.get());
@@ -339,8 +315,8 @@ void RendererMetal::RenderScreenshot(std::span<const Tegra::FramebufferConfig> f
 
     bool drew_any = false;
     for (const Tegra::FramebufferConfig& config : framebuffers) {
-        u32 guest_width = 0;
-        u32 guest_height = 0;
+        uint32_t guest_width = 0;
+        uint32_t guest_height = 0;
         MTL::Texture* source =
             m_rasterizer.GetFramebufferTexture(config, &guest_width, &guest_height);
         if (source == nullptr) {
@@ -349,11 +325,13 @@ void RendererMetal::RenderScreenshot(std::span<const Tegra::FramebufferConfig> f
         if (source == nullptr) {
             continue;
         }
-        const Common::Rectangle<f32> crop = Tegra::NormalizeCrop(
-            config, guest_width != 0 ? guest_width : static_cast<u32>(source->width()),
-            guest_height != 0 ? guest_height : static_cast<u32>(source->height()));
+        const Common::Rectangle<float> crop = Tegra::NormalizeCrop(
+            config, guest_width != 0 ? guest_width : static_cast<uint32_t>(source->width()),
+            guest_height != 0 ? guest_height : static_cast<uint32_t>(source->height()));
         m_blit_screen.Draw(source, m_screenshot_texture.get(), width, height, crop.left, crop.top,
-                           crop.right, crop.bottom, config.blending, !drew_any, layout.screen);
+                           crop.right, crop.bottom, config.blending, !drew_any, layout.screen,
+                           /*apply_post_processing=*/true,
+                           config.transform_flags);
         drew_any = true;
     }
     if (!drew_any) {
@@ -394,8 +372,8 @@ void RendererMetal::RenderCaptureLayerLocked(
         MTL::TextureDescriptor* descriptor = MTL::TextureDescriptor::alloc()->init();
         descriptor->setTextureType(MTL::TextureType2D);
         // VideoCore::Capture::Format is A8B8G8R8_UNORM (RGBA, sRGB-encoded bytes).
-        // Rendering into RGBA8Unorm_sRGB keeps the display transfer curve intact.
-        descriptor->setPixelFormat(MTL::PixelFormatRGBA8Unorm_sRGB);
+        // The filters keep the display transfer curve of the guest's bytes.
+        descriptor->setPixelFormat(MTL::PixelFormatRGBA8Unorm);
         descriptor->setWidth(LinearWidth);
         descriptor->setHeight(LinearHeight);
         descriptor->setMipmapLevelCount(1);
@@ -410,8 +388,8 @@ void RendererMetal::RenderCaptureLayerLocked(
 
     bool drew_any = false;
     for (const Tegra::FramebufferConfig& config : framebuffers) {
-        u32 guest_width = 0;
-        u32 guest_height = 0;
+        uint32_t guest_width = 0;
+        uint32_t guest_height = 0;
         MTL::Texture* source =
             m_rasterizer.GetFramebufferTexture(config, &guest_width, &guest_height);
         if (source == nullptr) {
@@ -420,17 +398,18 @@ void RendererMetal::RenderCaptureLayerLocked(
         if (source == nullptr || !m_blit_screen.IsValid()) {
             continue;
         }
-        const Common::Rectangle<f32> crop = Tegra::NormalizeCrop(
-            config, guest_width != 0 ? guest_width : static_cast<u32>(source->width()),
-            guest_height != 0 ? guest_height : static_cast<u32>(source->height()));
+        const Common::Rectangle<float> crop = Tegra::NormalizeCrop(
+            config, guest_width != 0 ? guest_width : static_cast<uint32_t>(source->width()),
+            guest_height != 0 ? guest_height : static_cast<uint32_t>(source->height()));
         m_blit_screen.Draw(source, m_capture_texture.get(), LinearWidth, LinearHeight, crop.left,
                            crop.top, crop.right, crop.bottom, config.blending, !drew_any, {},
-                           /*apply_post_processing=*/false);
+                           /*apply_post_processing=*/false,
+                           config.transform_flags);
         drew_any = true;
     }
 }
 
-std::vector<u8> RendererMetal::GetAppletCaptureBuffer() {
+std::vector<uint8_t> RendererMetal::GetAppletCaptureBuffer() {
     using namespace VideoCore::Capture;
 
     ScopedAutoreleasePool pool;
@@ -438,7 +417,7 @@ std::vector<u8> RendererMetal::GetAppletCaptureBuffer() {
     m_capture_requested.store(true, std::memory_order_relaxed);
 
     // The guest expects the capture block-linear, hence readback plus swizzle.
-    std::vector<u8> out(TiledSize);
+    std::vector<uint8_t> out(TiledSize);
     std::scoped_lock capture_lock{m_capture_mutex};
     if (!m_capture_texture && !m_last_framebuffers.empty()) {
         // First capture after boot: render the most recently composited frame
@@ -479,7 +458,7 @@ std::vector<u8> RendererMetal::GetAppletCaptureBuffer() {
     m_scheduler.Finish();
 
     Tegra::Texture::SwizzleTexture(
-        out, std::span<const u8>(static_cast<const u8*>(dst->contents()), linear_size),
+        out, std::span<const uint8_t>(static_cast<const uint8_t*>(dst->contents()), linear_size),
         BytesPerPixel, LinearWidth, LinearHeight, LinearDepth, BlockHeight, BlockDepth);
     return out;
 }

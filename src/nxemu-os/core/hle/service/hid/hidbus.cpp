@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "core/hle/kernel/svc_results.h"
 #include "core/hle/service/hid/hidbus.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -12,8 +13,8 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/service.h"
 #include "core/memory.h"
+#include "module_common/log.h"
 #include "nxemu-os/os_settings.h"
-#include "yuzu_common/logging/log.h"
 #include "hid_core/hid_types.h"
 #include "hid_core/hidbus/ringcon.h"
 #include "hid_core/hidbus/starlink.h"
@@ -346,6 +347,7 @@ Result Hidbus::EnableJoyPollingReceiveMode(uint32_t t_mem_size, JoyPollingMode p
                                            InCopyHandle<Kernel::KTransferMemory> t_mem)
 {
     ASSERT_MSG(t_mem_size == 0x1000, "t_mem_size is not 0x1000 bytes");
+    R_UNLESS(t_mem, Kernel::ResultInvalidHandle);
     ASSERT_MSG(t_mem->GetSize() == t_mem_size, "t_mem has incorrect size");
 
     LOG_INFO(Service_HID,

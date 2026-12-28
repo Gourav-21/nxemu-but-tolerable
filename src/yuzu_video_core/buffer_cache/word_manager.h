@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <limits>
 #include <span>
@@ -11,20 +12,19 @@
 
 #include "common/alignment.h"
 #include "yuzu_common/common_funcs.h"
-#include "yuzu_common/common_types.h"
+#include "yuzu_video_core/address_types.h"
+#include <array>
+#include <cstdint>
 #include "common/div_ceil.h"
-#include "yuzu_video_core/host1x/gpu_device_memory_manager.h"
 
 namespace VideoCommon {
 
-constexpr u64 PAGES_PER_WORD = 64;
-constexpr u64 BYTES_PER_PAGE = Core::DEVICE_PAGESIZE;
-constexpr u64 BYTES_PER_WORD = PAGES_PER_WORD * BYTES_PER_PAGE;
+constexpr uint64_t PAGES_PER_WORD = 64;
+constexpr uint64_t BYTES_PER_PAGE = 4096;
+constexpr uint64_t BYTES_PER_WORD = PAGES_PER_WORD * BYTES_PER_PAGE;
 
 enum class Type {
     CPU,
-    GPU,
-    CachedCPU,
     Untracked,
     Preflushable,
 };
@@ -33,49 +33,43 @@ enum class Type {
 template <size_t stack_words = 1>
 struct WordsArray {
     /// Returns the pointer to the words state
-    [[nodiscard]] const u64* Pointer(bool is_short) const noexcept {
+    [[nodiscard]] const uint64_t* Pointer(bool is_short) const noexcept {
         return is_short ? stack.data() : heap;
     }
 
     /// Returns the pointer to the words state
-    [[nodiscard]] u64* Pointer(bool is_short) noexcept {
+    [[nodiscard]] uint64_t* Pointer(bool is_short) noexcept {
         return is_short ? stack.data() : heap;
     }
 
-    std::array<u64, stack_words> stack{}; ///< Small buffers storage
-    u64* heap;                            ///< Not-small buffers pointer to the storage
+    std::array<uint64_t, stack_words> stack{}; ///< Small buffers storage
+    uint64_t* heap;                            ///< Not-small buffers pointer to the storage
 };
 
 template <size_t stack_words = 1>
 struct Words {
     explicit Words() = default;
-    explicit Words(u64 size_bytes_) : size_bytes{size_bytes_} {
+    explicit Words(uint64_t size_bytes_) : size_bytes{size_bytes_} {
         num_words = Common::DivCeil(size_bytes, BYTES_PER_WORD);
         if (IsShort()) {
-            cpu.stack.fill(~u64{0});
-            gpu.stack.fill(0);
-            cached_cpu.stack.fill(0);
-            untracked.stack.fill(~u64{0});
+            cpu.stack.fill(~uint64_t{0});
+            untracked.stack.fill(~uint64_t{0});
             preflushable.stack.fill(0);
         } else {
-            // Share allocation between CPU and GPU pages and set their default values
-            u64* const alloc = new u64[num_words * 5];
+            // Share one allocation between the states and set their default values
+            uint64_t* const alloc = new uint64_t[num_words * 3];
             cpu.heap = alloc;
-            gpu.heap = alloc + num_words;
-            cached_cpu.heap = alloc + num_words * 2;
-            untracked.heap = alloc + num_words * 3;
-            preflushable.heap = alloc + num_words * 4;
-            std::fill_n(cpu.heap, num_words, ~u64{0});
-            std::fill_n(gpu.heap, num_words, 0);
-            std::fill_n(cached_cpu.heap, num_words, 0);
-            std::fill_n(untracked.heap, num_words, ~u64{0});
+            untracked.heap = alloc + num_words;
+            preflushable.heap = alloc + num_words * 2;
+            std::fill_n(cpu.heap, num_words, ~uint64_t{0});
+            std::fill_n(untracked.heap, num_words, ~uint64_t{0});
             std::fill_n(preflushable.heap, num_words, 0);
         }
         // Clean up tailing bits
-        const u64 last_word_size = size_bytes % BYTES_PER_WORD;
-        const u64 last_local_page = Common::DivCeil(last_word_size, BYTES_PER_PAGE);
-        const u64 shift = (PAGES_PER_WORD - last_local_page) % PAGES_PER_WORD;
-        const u64 last_word = (~u64{0} << shift) >> shift;
+        const uint64_t last_word_size = size_bytes % BYTES_PER_WORD;
+        const uint64_t last_local_page = Common::DivCeil(last_word_size, BYTES_PER_PAGE);
+        const uint64_t shift = (PAGES_PER_WORD - last_local_page) % PAGES_PER_WORD;
+        const uint64_t last_word = (~uint64_t{0} << shift) >> shift;
         cpu.Pointer(IsShort())[NumWords() - 1] = last_word;
         untracked.Pointer(IsShort())[NumWords() - 1] = last_word;
     }
@@ -89,8 +83,6 @@ struct Words {
         size_bytes = rhs.size_bytes;
         num_words = rhs.num_words;
         cpu = rhs.cpu;
-        gpu = rhs.gpu;
-        cached_cpu = rhs.cached_cpu;
         untracked = rhs.untracked;
         preflushable = rhs.preflushable;
         rhs.cpu.heap = nullptr;
@@ -98,8 +90,8 @@ struct Words {
     }
 
     Words(Words&& rhs) noexcept
-        : size_bytes{rhs.size_bytes}, num_words{rhs.num_words}, cpu{rhs.cpu}, gpu{rhs.gpu},
-          cached_cpu{rhs.cached_cpu}, untracked{rhs.untracked}, preflushable{rhs.preflushable} {
+        : size_bytes{rhs.size_bytes}, num_words{rhs.num_words}, cpu{rhs.cpu},
+          untracked{rhs.untracked}, preflushable{rhs.preflushable} {
         rhs.cpu.heap = nullptr;
     }
 
@@ -125,40 +117,30 @@ struct Words {
     }
 
     template <Type type>
-    std::span<u64> Span() noexcept {
+    std::span<uint64_t> Span() noexcept {
         if constexpr (type == Type::CPU) {
-            return std::span<u64>(cpu.Pointer(IsShort()), num_words);
-        } else if constexpr (type == Type::GPU) {
-            return std::span<u64>(gpu.Pointer(IsShort()), num_words);
-        } else if constexpr (type == Type::CachedCPU) {
-            return std::span<u64>(cached_cpu.Pointer(IsShort()), num_words);
+            return std::span<uint64_t>(cpu.Pointer(IsShort()), num_words);
         } else if constexpr (type == Type::Untracked) {
-            return std::span<u64>(untracked.Pointer(IsShort()), num_words);
+            return std::span<uint64_t>(untracked.Pointer(IsShort()), num_words);
         } else if constexpr (type == Type::Preflushable) {
-            return std::span<u64>(preflushable.Pointer(IsShort()), num_words);
+            return std::span<uint64_t>(preflushable.Pointer(IsShort()), num_words);
         }
     }
 
     template <Type type>
-    std::span<const u64> Span() const noexcept {
+    std::span<const uint64_t> Span() const noexcept {
         if constexpr (type == Type::CPU) {
-            return std::span<const u64>(cpu.Pointer(IsShort()), num_words);
-        } else if constexpr (type == Type::GPU) {
-            return std::span<const u64>(gpu.Pointer(IsShort()), num_words);
-        } else if constexpr (type == Type::CachedCPU) {
-            return std::span<const u64>(cached_cpu.Pointer(IsShort()), num_words);
+            return std::span<const uint64_t>(cpu.Pointer(IsShort()), num_words);
         } else if constexpr (type == Type::Untracked) {
-            return std::span<const u64>(untracked.Pointer(IsShort()), num_words);
+            return std::span<const uint64_t>(untracked.Pointer(IsShort()), num_words);
         } else if constexpr (type == Type::Preflushable) {
-            return std::span<const u64>(preflushable.Pointer(IsShort()), num_words);
+            return std::span<const uint64_t>(preflushable.Pointer(IsShort()), num_words);
         }
     }
 
-    u64 size_bytes = 0;
+    uint64_t size_bytes = 0;
     size_t num_words = 0;
     WordsArray<stack_words> cpu;
-    WordsArray<stack_words> gpu;
-    WordsArray<stack_words> cached_cpu;
     WordsArray<stack_words> untracked;
     WordsArray<stack_words> preflushable;
 };
@@ -166,33 +148,33 @@ struct Words {
 template <class DeviceTracker, size_t stack_words = 1>
 class WordManager {
 public:
-    explicit WordManager(VAddr cpu_addr_, DeviceTracker& tracker_, u64 size_bytes)
+    explicit WordManager(DAddr cpu_addr_, DeviceTracker& tracker_, uint64_t size_bytes)
         : cpu_addr{cpu_addr_}, tracker{&tracker_}, words{size_bytes} {
         const size_t count = NumWords();
         if (count && count <= 64) {
-            cpu_work_words = count == 64 ? ~u64{0} : (u64{1} << count) - 1;
+            cpu_work_words = count == 64 ? ~uint64_t{0} : (uint64_t{1} << count) - 1;
         }
     }
 
     explicit WordManager() = default;
 
-    void SetCpuAddress(VAddr new_cpu_addr) {
+    void SetCpuAddress(DAddr new_cpu_addr) {
         cpu_addr = new_cpu_addr;
     }
 
-    VAddr GetCpuAddr() const {
+    DAddr GetCpuAddr() const {
         return cpu_addr;
     }
 
-    static u64 ExtractBits(u64 word, size_t page_start, size_t page_end) {
-        constexpr size_t number_bits = sizeof(u64) * 8;
+    static uint64_t ExtractBits(uint64_t word, size_t page_start, size_t page_end) {
+        constexpr size_t number_bits = sizeof(uint64_t) * 8;
         const size_t limit_page_end = number_bits - std::min(page_end, number_bits);
-        u64 bits = (word >> page_start) << page_start;
+        uint64_t bits = (word >> page_start) << page_start;
         bits = (bits << limit_page_end) >> limit_page_end;
         return bits;
     }
 
-    static std::pair<size_t, size_t> GetWordPage(VAddr address) {
+    static std::pair<size_t, size_t> GetWordPage(DAddr address) {
         const size_t converted_address = static_cast<size_t>(address);
         const size_t word_number = converted_address / BYTES_PER_WORD;
         const size_t amount_pages = converted_address % BYTES_PER_WORD;
@@ -201,10 +183,10 @@ public:
 
     template <typename Func>
     void IterateWords(size_t offset, size_t size, Func&& func) const {
-        using FuncReturn = std::invoke_result_t<Func, std::size_t, u64>;
+        using FuncReturn = std::invoke_result_t<Func, std::size_t, uint64_t>;
         static constexpr bool BOOL_BREAK = std::is_same_v<FuncReturn, bool>;
-        const size_t start = static_cast<size_t>(std::max<s64>(static_cast<s64>(offset), 0LL));
-        const size_t end = static_cast<size_t>(std::max<s64>(static_cast<s64>(offset + size), 0LL));
+        const size_t start = static_cast<size_t>(std::max<int64_t>(static_cast<int64_t>(offset), 0LL));
+        const size_t end = static_cast<size_t>(std::max<int64_t>(static_cast<int64_t>(offset + size), 0LL));
         if (start >= SizeBytes() || end <= start) {
             return;
         }
@@ -217,9 +199,9 @@ public:
         end_word += (end_page + PAGES_PER_WORD - 1ULL) / PAGES_PER_WORD;
         end_word = std::min(end_word, num_words);
         end_page += diff * PAGES_PER_WORD;
-        constexpr u64 base_mask{~0ULL};
+        constexpr uint64_t base_mask{~0ULL};
         for (size_t word_index = start_word; word_index < end_word; word_index++) {
-            const u64 mask = ExtractBits(base_mask, start_page, end_page);
+            const uint64_t mask = ExtractBits(base_mask, start_page, end_page);
             start_page = 0;
             end_page -= PAGES_PER_WORD;
             if constexpr (BOOL_BREAK) {
@@ -233,7 +215,7 @@ public:
     }
 
     template <typename Func>
-    void IteratePages(u64 mask, Func&& func) const {
+    void IteratePages(uint64_t mask, Func&& func) const {
         size_t offset = 0;
         while (mask != 0) {
             const size_t empty_bits = std::countr_zero(mask);
@@ -254,127 +236,72 @@ public:
      * @param size          Size in bytes to mark or unmark as modified
      */
     template <Type type, bool enable>
-    void ChangeRegionState(u64 dirty_addr, u64 size) noexcept(type == Type::GPU) {
-        std::span<u64> state_words = words.template Span<type>();
-        [[maybe_unused]] std::span<u64> untracked_words = words.template Span<Type::Untracked>();
-        [[maybe_unused]] std::span<u64> cached_words = words.template Span<Type::CachedCPU>();
-        IterateWords(dirty_addr - cpu_addr, size, [&](size_t index, u64 mask) {
-            if constexpr (type == Type::CPU || type == Type::CachedCPU) {
+    void ChangeRegionState(uint64_t dirty_addr, uint64_t size) noexcept(type == Type::Preflushable) {
+        static_assert(type != Type::Untracked);
+        std::span<uint64_t> state_words = words.template Span<type>();
+        [[maybe_unused]] std::span<uint64_t> untracked_words = words.template Span<Type::Untracked>();
+        IterateWords(dirty_addr - cpu_addr, size, [&](size_t index, uint64_t mask) {
+            if constexpr (type == Type::CPU) {
                 NotifyRasterizer<!enable>(index, untracked_words[index], mask);
             }
             if constexpr (enable) {
                 state_words[index] |= mask;
-                if constexpr (type == Type::CPU || type == Type::CachedCPU) {
+                if constexpr (type == Type::CPU) {
                     untracked_words[index] |= mask;
                 }
-                if constexpr (type == Type::CPU) {
-                    cached_words[index] &= ~mask;
-                }
             } else {
-                if constexpr (type == Type::CPU) {
-                    const u64 word = state_words[index] & mask;
-                    cached_words[index] &= ~word;
-                }
                 state_words[index] &= ~mask;
-                if constexpr (type == Type::CPU || type == Type::CachedCPU) {
+                if constexpr (type == Type::CPU) {
                     untracked_words[index] &= ~mask;
                 }
             }
-            if constexpr (type == Type::CPU || type == Type::CachedCPU || type == Type::Untracked) {
+            if constexpr (type == Type::CPU) {
                 UpdateCpuWorkWord(index);
             }
         });
     }
 
-    void MarkCpuModifiedKeepTracking(u64 dirty_addr, u64 size) noexcept {
-        std::span<u64> state_words = words.template Span<Type::CPU>();
-        std::span<u64> cached_words = words.template Span<Type::CachedCPU>();
-        IterateWords(dirty_addr - cpu_addr, size, [&](size_t index, u64 mask) {
+    void MarkCpuModifiedKeepTracking(uint64_t dirty_addr, uint64_t size) noexcept {
+        std::span<uint64_t> state_words = words.template Span<Type::CPU>();
+        IterateWords(dirty_addr - cpu_addr, size, [&](size_t index, uint64_t mask) {
             state_words[index] |= mask;
-            cached_words[index] &= ~mask;
             UpdateCpuWorkWord(index);
         });
     }
 
-    /**
-     * Loop over each page in the given range, turn off those bits and notify the tracker if
-     * needed. Call the given function on each turned off range.
-     *
-     * @param query_cpu_range Base CPU address to loop over
-     * @param size            Size in bytes of the CPU range to loop over
-     * @param func            Function to call for each turned off region
-     */
-    template <Type type, bool clear, typename Func>
-    void ForEachModifiedRange(VAddr query_cpu_range, s64 size, Func&& func) {
-        static_assert(type != Type::Untracked);
-        // A clean CPU word can still need protection updates for cached writes.
+    /// Calls func(address, size) for each run of CPU modified pages in the range, marks them as clean
+    /// and has the tracker follow every page of the range.
+    template <typename Func>
+    void ForEachUploadRange(DAddr query_cpu_range, uint64_t size, Func&& func) {
+        // A clean CPU word can still need protection updates.
         // Summarize CPU | Untracked, rather than only the CPU dirty bits.
-        if constexpr (type == Type::CPU && clear) {
-            if (NumWords() <= 64 && cpu_work_words == 0) {
-                return;
-            }
+        if (NumWords() <= 64 && cpu_work_words == 0) {
+            return;
         }
-
-        std::span<u64> state_words = words.template Span<type>();
-        [[maybe_unused]] std::span<u64> untracked_words = words.template Span<Type::Untracked>();
-        [[maybe_unused]] std::span<u64> cached_words = words.template Span<Type::CachedCPU>();
-        const size_t offset = query_cpu_range - cpu_addr;
-        bool pending = false;
-        size_t pending_offset{};
-        size_t pending_pointer{};
-        const auto release = [&]() {
-            func(cpu_addr + pending_offset * BYTES_PER_PAGE,
-                 (pending_pointer - pending_offset) * BYTES_PER_PAGE);
-        };
-        IterateWords(offset, size, [&](size_t index, u64 mask) {
-            if constexpr (type == Type::GPU) {
-                mask &= ~untracked_words[index];
+        std::span<uint64_t> state_words = words.template Span<Type::CPU>();
+        std::span<uint64_t> untracked_words = words.template Span<Type::Untracked>();
+        ForEachRun(query_cpu_range - cpu_addr, size, func, [&](size_t index, uint64_t mask) {
+            const uint64_t word = state_words[index] & mask;
+            // A clean, tracked word needs neither protection updates nor stores.
+            if (word == 0 && (untracked_words[index] & mask) == 0) {
+                return word;
             }
-            const u64 word = state_words[index] & mask;
-            if constexpr (clear && (type == Type::CPU || type == Type::CachedCPU)) {
-                // A clean, tracked word needs neither protection updates nor stores.
-                // Cached CPU writes can leave untracked bits even when word is zero.
-                if (word == 0 && (untracked_words[index] & mask) == 0) {
-                    return;
-                }
-            }
-            if constexpr (clear) {
-                if constexpr (type == Type::CPU || type == Type::CachedCPU) {
-                    NotifyRasterizer<true>(index, untracked_words[index], mask);
-                }
-                state_words[index] &= ~mask;
-                if constexpr (type == Type::CPU || type == Type::CachedCPU) {
-                    untracked_words[index] &= ~mask;
-                }
-                if constexpr (type == Type::CPU) {
-                    cached_words[index] &= ~word;
-                }
-                if constexpr (type == Type::CPU || type == Type::CachedCPU) {
-                    UpdateCpuWorkWord(index);
-                }
-            }
-            const size_t base_offset = index * PAGES_PER_WORD;
-            IteratePages(word, [&](size_t pages_offset, size_t pages_size) {
-                const auto reset = [&]() {
-                    pending_offset = base_offset + pages_offset;
-                    pending_pointer = base_offset + pages_offset + pages_size;
-                };
-                if (!pending) {
-                    reset();
-                    pending = true;
-                    return;
-                }
-                if (pending_pointer == base_offset + pages_offset) {
-                    pending_pointer += pages_size;
-                    return;
-                }
-                release();
-                reset();
-            });
+            NotifyRasterizer<true>(index, untracked_words[index], mask);
+            state_words[index] &= ~mask;
+            untracked_words[index] &= ~mask;
+            UpdateCpuWorkWord(index);
+            return word;
         });
-        if (pending) {
-            release();
-        }
+    }
+
+    /// Calls func(address, size) for each run of pages of the range that the tracker follows: the guest
+    /// has not written them since their last upload.
+    template <typename Func>
+    void ForEachTrackedRange(DAddr query_cpu_range, uint64_t size, Func&& func) const {
+        const std::span<const uint64_t> untracked_words = words.template Span<Type::Untracked>();
+        ForEachRun(query_cpu_range - cpu_addr, size, func, [&](size_t index, uint64_t mask) {
+            return ~untracked_words[index] & mask;
+        });
     }
 
     /**
@@ -384,57 +311,16 @@ public:
      * @param size   Size in bytes of the region to query for modifications
      */
     template <Type type>
-    [[nodiscard]] bool IsRegionModified(u64 offset, u64 size) const noexcept {
+    [[nodiscard]] bool IsRegionModified(uint64_t offset, uint64_t size) const noexcept {
         static_assert(type != Type::Untracked);
 
-        const std::span<const u64> state_words = words.template Span<type>();
-        [[maybe_unused]] const std::span<const u64> untracked_words =
-            words.template Span<Type::Untracked>();
+        const std::span<const uint64_t> state_words = words.template Span<type>();
         bool result = false;
-        IterateWords(offset, size, [&](size_t index, u64 mask) {
-            if constexpr (type == Type::GPU) {
-                mask &= ~untracked_words[index];
-            }
-            const u64 word = state_words[index] & mask;
-            if (word != 0) {
-                result = true;
-                return true;
-            }
-            return false;
+        IterateWords(offset, size, [&](size_t index, uint64_t mask) {
+            result = (state_words[index] & mask) != 0;
+            return result;
         });
         return result;
-    }
-
-    /**
-     * Returns a begin end pair with the inclusive modified region
-     *
-     * @param offset Offset in bytes from the start of the buffer
-     * @param size   Size in bytes of the region to query for modifications
-     */
-    template <Type type>
-    [[nodiscard]] std::pair<u64, u64> ModifiedRegion(u64 offset, u64 size) const noexcept {
-        static_assert(type != Type::Untracked);
-        const std::span<const u64> state_words = words.template Span<type>();
-        [[maybe_unused]] const std::span<const u64> untracked_words =
-            words.template Span<Type::Untracked>();
-        u64 begin = std::numeric_limits<u64>::max();
-        u64 end = 0;
-        IterateWords(offset, size, [&](size_t index, u64 mask) {
-            if constexpr (type == Type::GPU) {
-                mask &= ~untracked_words[index];
-            }
-            const u64 word = state_words[index] & mask;
-            if (word == 0) {
-                return;
-            }
-            const u64 local_page_begin = std::countr_zero(word);
-            const u64 local_page_end = PAGES_PER_WORD - std::countl_zero(word);
-            const u64 page_index = index * PAGES_PER_WORD;
-            begin = std::min(begin, page_index + local_page_begin);
-            end = page_index + local_page_end;
-        });
-        static constexpr std::pair<u64, u64> EMPTY{0, 0};
-        return begin < end ? std::make_pair(begin * BYTES_PER_PAGE, end * BYTES_PER_PAGE) : EMPTY;
     }
 
     /// Returns the number of words of the manager
@@ -443,7 +329,7 @@ public:
     }
 
     /// Returns the size in bytes of the manager
-    [[nodiscard]] u64 SizeBytes() const noexcept {
+    [[nodiscard]] uint64_t SizeBytes() const noexcept {
         return words.size_bytes;
     }
 
@@ -452,32 +338,14 @@ public:
         return words.IsShort();
     }
 
-    void FlushCachedWrites() noexcept {
-        const u64 num_words = NumWords();
-        u64* const cached_words = Array<Type::CachedCPU>();
-        u64* const untracked_words = Array<Type::Untracked>();
-        u64* const cpu_words = Array<Type::CPU>();
-        for (u64 word_index = 0; word_index < num_words; ++word_index) {
-            const u64 cached_bits = cached_words[word_index];
-            if (cached_bits == 0) {
-                continue;
-            }
-            NotifyRasterizer<false>(word_index, untracked_words[word_index], cached_bits);
-            untracked_words[word_index] |= cached_bits;
-            cpu_words[word_index] |= cached_bits;
-            cached_words[word_index] = 0;
-            UpdateCpuWorkWord(word_index);
-        }
-    }
-
-    [[nodiscard]] bool HasCpuWork(u64 offset, u64 size) const noexcept {
+    [[nodiscard]] bool HasCpuWork(uint64_t offset, uint64_t size) const noexcept {
         if (NumWords() <= 64 && cpu_work_words == 0) {
             return false;
         }
-        const u64* const cpu_words = Array<Type::CPU>();
-        const u64* const untracked_words = Array<Type::Untracked>();
+        const uint64_t* const cpu_words = Array<Type::CPU>();
+        const uint64_t* const untracked_words = Array<Type::Untracked>();
         bool has_work = false;
-        IterateWords(offset, size, [&](size_t index, u64 mask) {
+        IterateWords(offset, size, [&](size_t index, uint64_t mask) {
             if (((cpu_words[index] | untracked_words[index]) & mask) != 0) {
                 has_work = true;
             }
@@ -486,35 +354,56 @@ public:
     }
 
 private:
+    /// Joins the pages that select(word index, mask) returns into runs, and calls func(address, size)
+    /// for each.
+    template <typename Func, typename Select>
+    void ForEachRun(size_t offset, uint64_t size, Func&& func, Select&& select) const {
+        size_t run_begin{};
+        size_t run_end{};
+        const auto release = [&]() {
+            func(cpu_addr + run_begin * BYTES_PER_PAGE, (run_end - run_begin) * BYTES_PER_PAGE);
+        };
+        IterateWords(offset, size, [&](size_t index, uint64_t mask) {
+            const size_t base = index * PAGES_PER_WORD;
+            IteratePages(select(index, mask), [&](size_t pages_offset, size_t pages_size) {
+                const size_t begin = base + pages_offset;
+                if (run_begin != run_end) {
+                    if (run_end == begin) {
+                        run_end += pages_size;
+                        return;
+                    }
+                    release();
+                }
+                run_begin = begin;
+                run_end = begin + pages_size;
+            });
+        });
+        if (run_begin != run_end) {
+            release();
+        }
+    }
+
     void UpdateCpuWorkWord(size_t index) noexcept {
         if (NumWords() > 64) {
             return;
         }
-        const u64 bit = u64{1} << index;
+        const uint64_t bit = uint64_t{1} << index;
         const bool work = (Array<Type::CPU>()[index] | Array<Type::Untracked>()[index]) != 0;
         cpu_work_words = (cpu_work_words & ~bit) | (work ? bit : 0);
     }
     template <Type type>
-    u64* Array() noexcept {
+    uint64_t* Array() noexcept {
         if constexpr (type == Type::CPU) {
             return words.cpu.Pointer(IsShort());
-        } else if constexpr (type == Type::GPU) {
-            return words.gpu.Pointer(IsShort());
-        } else if constexpr (type == Type::CachedCPU) {
-            return words.cached_cpu.Pointer(IsShort());
         } else if constexpr (type == Type::Untracked) {
             return words.untracked.Pointer(IsShort());
         }
     }
 
     template <Type type>
-    const u64* Array() const noexcept {
+    const uint64_t* Array() const noexcept {
         if constexpr (type == Type::CPU) {
             return words.cpu.Pointer(IsShort());
-        } else if constexpr (type == Type::GPU) {
-            return words.gpu.Pointer(IsShort());
-        } else if constexpr (type == Type::CachedCPU) {
-            return words.cached_cpu.Pointer(IsShort());
         } else if constexpr (type == Type::Untracked) {
             return words.untracked.Pointer(IsShort());
         }
@@ -530,20 +419,20 @@ private:
      * @tparam add_to_tracker True when the tracker should start tracking the new pages
      */
     template <bool add_to_tracker>
-    void NotifyRasterizer(u64 word_index, u64 current_bits, u64 new_bits) const {
-        u64 changed_bits = (add_to_tracker ? current_bits : ~current_bits) & new_bits;
-        VAddr addr = cpu_addr + word_index * BYTES_PER_WORD;
+    void NotifyRasterizer(uint64_t word_index, uint64_t current_bits, uint64_t new_bits) const {
+        uint64_t changed_bits = (add_to_tracker ? current_bits : ~current_bits) & new_bits;
+        DAddr addr = cpu_addr + word_index * BYTES_PER_WORD;
         IteratePages(changed_bits, [&](size_t offset, size_t size) {
             tracker->UpdatePagesCachedCount(addr + offset * BYTES_PER_PAGE, size * BYTES_PER_PAGE,
                                             add_to_tracker ? 1 : -1);
         });
     }
 
-    VAddr cpu_addr = 0;
+    DAddr cpu_addr = 0;
     DeviceTracker* tracker = nullptr;
     Words<stack_words> words;
     /// Exact word summary for managers up to 16 MiB; larger managers use the original scan.
-    u64 cpu_work_words{};
+    uint64_t cpu_work_words{};
 };
 
 } // namespace VideoCommon
