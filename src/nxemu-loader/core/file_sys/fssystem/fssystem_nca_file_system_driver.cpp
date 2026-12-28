@@ -469,13 +469,13 @@ Result NcaFileSystemDriver::CreateBodySubStorage(VirtualFile * out, int64_t offs
 }
 
 Result NcaFileSystemDriver::CreateAesCtrStorage(
-    VirtualFile * out, VirtualFile base_storage, s64 offset, const NcaAesCtrUpperIv & upper_iv,
+    VirtualFile * out, VirtualFile base_storage, int64_t offset, const NcaAesCtrUpperIv & upper_iv,
     AlignmentStorageRequirement alignment_storage_requirement)
 {
     ASSERT(out != nullptr);
     ASSERT(base_storage != nullptr);
 
-    std::array<u8, AesCtrStorage::IvSize> iv{};
+    std::array<uint8_t, AesCtrStorage::IvSize> iv{};
     AesCtrStorage::MakeIv(iv.data(), sizeof(iv), upper_iv.value, offset);
 
     VirtualFile aes_ctr_storage;
@@ -504,12 +504,12 @@ Result NcaFileSystemDriver::CreateAesCtrStorage(
     R_SUCCEED();
 }
 
-Result NcaFileSystemDriver::CreateAesXtsStorage(VirtualFile * out, VirtualFile base_storage, s64 offset)
+Result NcaFileSystemDriver::CreateAesXtsStorage(VirtualFile * out, VirtualFile base_storage, int64_t offset)
 {
     ASSERT(out != nullptr);
     ASSERT(base_storage != nullptr);
 
-    std::array<u8, AesXtsStorage::IvSize> iv{};
+    std::array<uint8_t, AesXtsStorage::IvSize> iv{};
     AesXtsStorage::MakeAesXtsIv(iv.data(), sizeof(iv), offset, NcaHeader::XtsBlockSize);
 
     const void * const key1 = m_reader->GetDecryptionKey(NcaHeader::DecryptionKey_AesXts1);
@@ -535,7 +535,7 @@ Result NcaFileSystemDriver::CreateSparseStorageMetaStorage(VirtualFile * out,
     ASSERT(out != nullptr);
     ASSERT(base_storage != nullptr);
 
-    s64 base_size = base_storage->GetSize();
+    int64_t base_size = base_storage->GetSize();
     const auto meta_offset = sparse_info.bucket.offset;
     const auto meta_size = sparse_info.bucket.size;
     R_UNLESS(meta_offset + meta_size - offset <= base_size, ResultNcaBaseStorageOutOfRangeB);
@@ -555,7 +555,7 @@ Result NcaFileSystemDriver::CreateSparseStorageMetaStorage(VirtualFile * out,
         decrypted_storage = std::move(enc_storage);
     }
 
-    std::vector<u8> meta_data(meta_size);
+    std::vector<uint8_t> meta_data(meta_size);
     decrypted_storage->Read(meta_data.data(), meta_size, 0);
 
     auto buffered_storage = std::make_shared<VectorVfsFile>(std::move(meta_data));
@@ -671,21 +671,21 @@ Result NcaFileSystemDriver::CreateSparseStorageMetaStorageWithVerification(
     ASSERT(out != nullptr);
     ASSERT(base_storage != nullptr);
 
-    const s64 base_size = base_storage->GetSize();
-    const s64 meta_offset = sparse_info.bucket.offset;
-    const s64 meta_size = sparse_info.bucket.size;
+    const int64_t base_size = base_storage->GetSize();
+    const int64_t meta_offset = sparse_info.bucket.offset;
+    const int64_t meta_size = sparse_info.bucket.size;
     R_UNLESS(meta_offset + meta_size - offset <= base_size, ResultNcaBaseStorageOutOfRangeB);
 
-    const s64 meta_data_hash_data_offset = meta_data_hash_data_info.offset;
-    const s64 meta_data_hash_data_size =
-        Common::AlignUp<s64>(meta_data_hash_data_info.size, NcaHeader::CtrBlockSize);
+    const int64_t meta_data_hash_data_offset = meta_data_hash_data_info.offset;
+    const int64_t meta_data_hash_data_size =
+        Common::AlignUp<int64_t>(meta_data_hash_data_info.size, NcaHeader::CtrBlockSize);
     R_UNLESS(meta_data_hash_data_offset + meta_data_hash_data_size <= base_size,
              ResultNcaBaseStorageOutOfRangeB);
     R_UNLESS(meta_offset + meta_size <= meta_data_hash_data_offset,
              ResultRomNcaInvalidSparseMetaDataHashDataOffset);
-    R_UNLESS(Common::IsAligned<s64>(meta_data_hash_data_offset, NcaHeader::CtrBlockSize),
+    R_UNLESS(Common::IsAligned<int64_t>(meta_data_hash_data_offset, NcaHeader::CtrBlockSize),
              ResultRomNcaInvalidSparseMetaDataHashDataOffset);
-    R_UNLESS(Common::IsAligned<s64>(meta_offset, NcaHeader::CtrBlockSize),
+    R_UNLESS(Common::IsAligned<int64_t>(meta_offset, NcaHeader::CtrBlockSize),
              ResultInvalidNcaFsHeader);
 
     auto enc_storage = std::make_shared<OffsetVfsFile>(

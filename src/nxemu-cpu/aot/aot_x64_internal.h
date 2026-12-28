@@ -1027,7 +1027,7 @@ private:
         SetTermPlaces(i, a, b, false, false);
         const size_t begin = c.getSize();
         if (IsImm(i, 1)) {
-            EmitWithConstant(Imm(i, 1), [=, this](const Label& at) {
+            EmitWithConstant(Imm(i, 1), [=, this](Label& at) {
                 wide ? c.vcmpsd(mask, a, qword[rip + at], p) : c.vcmpss(mask, a, dword[rip + at], p);
             });
         } else {
@@ -1100,7 +1100,7 @@ private:
     // it must not look at the state of this one.
     template <typename F>
     void EmitWithConstant(u64 imm, const F& emit) {
-        const Label& at = float_constants[imm];
+        Label& at = float_constants[imm];
         const size_t begin = c.getSize();
         emit(at);
         if (loop_poll_open) poll_constants.push_back({begin, c.getSize(), [emit, &at] { emit(at); }});
@@ -1110,7 +1110,7 @@ private:
         if (imm == 0) {
             c.vxorps(x, x, x);
         } else {
-            EmitWithConstant(imm, [this, x](const Label& at) { c.vmovq(x, qword[rip + at]); });
+            EmitWithConstant(imm, [this, x](Label& at) { c.vmovq(x, qword[rip + at]); });
         }
     }
     Xmm ArgXmm(const InstRec& i, int a) {
@@ -1936,7 +1936,7 @@ private:
             if (constant) {
                 const bool signals = Signals(opg);
                 const size_t begin = c.getSize();
-                EmitWithConstant(Imm(op, second), [=, this](const Label& at) { CompareFloats(signals, wide, a, wide ? qword[rip + at] : dword[rip + at]); });
+                EmitWithConstant(Imm(op, second), [=, this](Label& at) { CompareFloats(signals, wide, a, wide ? qword[rip + at] : dword[rip + at]); });
                 if (signals) RecordFloat(opg, begin);
             } else {
                 EmitFpCompare(opg, wide, a, b);

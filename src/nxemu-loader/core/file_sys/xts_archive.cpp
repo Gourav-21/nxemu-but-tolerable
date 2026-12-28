@@ -23,7 +23,7 @@
 #include "core/file_sys/xts_archive.h"
 #include "core/loader/loader.h"
 #include "yuzu_common/fs/path_util.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 #include "yuzu_common/string_util.h"
 
 namespace FileSys {
@@ -34,8 +34,8 @@ template <typename SourceData, typename SourceKey, typename Destination>
 static bool CalculateHMAC256(Destination* out, const SourceKey* key, std::size_t key_length,
                              const SourceData* data, std::size_t data_length) {
     constexpr std::size_t BlockSize = 64;
-    std::array<u8, BlockSize> key_block{};
-    const auto* key_bytes = reinterpret_cast<const u8*>(key);
+    std::array<uint8_t, BlockSize> key_block{};
+    const auto* key_bytes = reinterpret_cast<const uint8_t*>(key);
     if (key_length > BlockSize) {
         SHA256 ctx;
         ctx.init();
@@ -45,25 +45,25 @@ static bool CalculateHMAC256(Destination* out, const SourceKey* key, std::size_t
         std::memcpy(key_block.data(), key_bytes, key_length);
     }
 
-    std::array<u8, BlockSize> i_pad{};
-    std::array<u8, BlockSize> o_pad{};
+    std::array<uint8_t, BlockSize> i_pad{};
+    std::array<uint8_t, BlockSize> o_pad{};
     for (std::size_t i = 0; i < BlockSize; ++i) {
         i_pad[i] = key_block[i] ^ 0x36;
         o_pad[i] = key_block[i] ^ 0x5c;
     }
 
-    std::array<u8, SHA256::DIGEST_SIZE> inner_hash{};
+    std::array<uint8_t, SHA256::DIGEST_SIZE> inner_hash{};
     SHA256 inner;
     inner.init();
     inner.update(i_pad.data(), i_pad.size());
-    inner.update(reinterpret_cast<const u8*>(data), data_length);
+    inner.update(reinterpret_cast<const uint8_t*>(data), data_length);
     inner.final(inner_hash.data());
 
     SHA256 outer;
     outer.init();
     outer.update(o_pad.data(), o_pad.size());
     outer.update(inner_hash.data(), inner_hash.size());
-    outer.final(reinterpret_cast<u8*>(out));
+    outer.final(reinterpret_cast<uint8_t*>(out));
     return true;
 }
 

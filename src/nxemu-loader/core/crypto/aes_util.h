@@ -10,7 +10,7 @@
 #include <span>
 #include <type_traits>
 
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 
 namespace Core::Crypto {
 
@@ -34,25 +34,25 @@ public:
     AESCipher(Key key, Mode mode);
     ~AESCipher();
 
-    void SetIV(std::span<const u8> data);
+    void SetIV(std::span<const uint8_t> data);
 
     template <typename Source, typename Dest>
         requires std::is_trivially_copyable_v<Source> && std::is_trivially_copyable_v<Dest>
     void Transcode(const Source* src, std::size_t size, Dest* dest, Op op) const {
-        Transcode(reinterpret_cast<const u8*>(src), size, reinterpret_cast<u8*>(dest), op);
+        Transcode(reinterpret_cast<const uint8_t*>(src), size, reinterpret_cast<uint8_t*>(dest), op);
     }
 
-    void Transcode(const u8* src, std::size_t size, u8* dest, Op op) const;
+    void Transcode(const uint8_t* src, std::size_t size, uint8_t* dest, Op op) const;
 
     template <typename Source, typename Dest>
         requires std::is_trivially_copyable_v<Source> && std::is_trivially_copyable_v<Dest>
     void XTSTranscode(const Source* src, std::size_t size, Dest* dest, std::size_t sector_id,
                       std::size_t sector_size, Op op) {
-        XTSTranscode(reinterpret_cast<const u8*>(src), size, reinterpret_cast<u8*>(dest), sector_id,
+        XTSTranscode(reinterpret_cast<const uint8_t*>(src), size, reinterpret_cast<uint8_t*>(dest), sector_id,
                      sector_size, op);
     }
 
-    void XTSTranscode(const u8* src, std::size_t size, u8* dest, std::size_t sector_id,
+    void XTSTranscode(const uint8_t* src, std::size_t size, uint8_t* dest, std::size_t sector_id,
                       std::size_t sector_size, Op op);
 
 private:

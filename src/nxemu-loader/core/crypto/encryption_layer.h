@@ -6,8 +6,8 @@
 
 #pragma once
 
+#include <cstdint>
 #include "core/file_sys/vfs/vfs.h"
-#include "yuzu_common/common_types.h"
 
 namespace Core::Crypto {
 
@@ -17,7 +17,7 @@ class EncryptionLayer : public FileSys::VfsFile {
 public:
     explicit EncryptionLayer(FileSys::VirtualFile base);
 
-    std::size_t Read(u8* data, std::size_t length, std::size_t offset) const override = 0;
+    std::size_t Read(uint8_t* data, std::size_t length, std::size_t offset) const override = 0;
 
     std::string GetName() const override;
     std::size_t GetSize() const override;
@@ -25,7 +25,7 @@ public:
     std::shared_ptr<FileSys::VfsDirectory> GetContainingDirectory() const override;
     bool IsWritable() const override;
     bool IsReadable() const override;
-    std::size_t Write(const u8* data, std::size_t length, std::size_t offset) override;
+    std::size_t Write(const uint8_t* data, std::size_t length, std::size_t offset) override;
     bool Rename(std::string_view name) override;
 
 protected:

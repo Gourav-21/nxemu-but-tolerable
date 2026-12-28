@@ -49,7 +49,7 @@ NCA::NCA(VirtualFile file_, const NCA * base_nca) :
     if (reader->GetMagic() != NcaHeader::MagicDecrypted)
     {
         // Ensure we have the proper key area keys to continue.
-        const u8 master_key_id = MasterKeyIdForKeyGeneration(reader->GetKeyGeneration());
+        const uint8_t master_key_id = MasterKeyIdForKeyGeneration(reader->GetKeyGeneration());
         if (!keys.HasKey(Core::Crypto::S128KeyType::KeyArea, master_key_id, reader->GetKeyIndex()))
         {
             LOG_ERROR(Loader, "Cannot decrypt {}: keys for gen 0x{:02X}+ required.",
@@ -63,7 +63,7 @@ NCA::NCA(VirtualFile file_, const NCA * base_nca) :
         if (rights_id != RightsId{})
         {
             // External decryption key required; provide it here.
-            u128 rights_id_u128;
+            Core::Crypto::u128 rights_id_u128;
             std::memcpy(rights_id_u128.data(), rights_id.data(), sizeof(rights_id));
 
             auto titlekey = keys.GetKey(Core::Crypto::S128KeyType::Titlekey, rights_id_u128[1],

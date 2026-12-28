@@ -223,10 +223,10 @@ size_t AesCtrCounterExtendedStorage::Read(uint8_t* buffer, size_t size, size_t o
         if (cur_entry.encryption_value == Entry::Encryption::Encrypted) {
             const auto counter_offset = m_counter_offset + cur_entry_offset + data_offset;
             NcaAesCtrUpperIv upper_iv = {
-                .part = {.generation = static_cast<u32>(cur_entry.generation),
+                .part = {.generation = static_cast<uint32_t>(cur_entry.generation),
                          .secure_value = m_secure_value}};
 
-            std::array<u8, IvSize> iv;
+            std::array<uint8_t, IvSize> iv;
             AesCtrStorage::MakeIv(iv.data(), IvSize, upper_iv.value, counter_offset);
 
             m_decryptor->Decrypt(cur_data, cur_size, m_key, iv);

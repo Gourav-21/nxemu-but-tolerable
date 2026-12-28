@@ -26,19 +26,19 @@ public:
     static constexpr size_t IvSize = 0x10;
 
 public:
-    static void MakeAesXtsIv(void* dst, size_t dst_size, s64 offset, size_t block_size);
+    static void MakeAesXtsIv(void* dst, size_t dst_size, int64_t offset, size_t block_size);
 
 public:
     AesXtsStorage(VirtualFile base, const void* key1, const void* key2, size_t key_size,
                   const void* iv, size_t iv_size, size_t block_size);
 
-    virtual size_t Read(u8* buffer, size_t size, size_t offset) const override;
+    virtual size_t Read(uint8_t* buffer, size_t size, size_t offset) const override;
     virtual size_t GetSize() const override;
 
 private:
     VirtualFile m_base_storage;
-    std::array<u8, KeySize> m_key;
-    std::array<u8, IvSize> m_iv;
+    std::array<uint8_t, KeySize> m_key;
+    std::array<uint8_t, IvSize> m_iv;
     const size_t m_block_size;
     mutable std::mutex m_mutex;
     mutable std::optional<Core::Crypto::AESCipher<Core::Crypto::Key256>> m_cipher;

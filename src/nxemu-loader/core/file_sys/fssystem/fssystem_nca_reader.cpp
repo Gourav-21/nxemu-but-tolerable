@@ -7,7 +7,7 @@
 #include "core/file_sys/fssystem/fssystem_crypto_configuration.h"
 #include "core/file_sys/fssystem/fssystem_nca_file_system_driver.h"
 #include "core/file_sys/vfs/vfs_offset.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 
 namespace FileSys {
 
@@ -63,13 +63,13 @@ Result NcaReader::Initialize(VirtualFile base_storage, const NcaCryptoConfigurat
     // Generate keys for header.
     using AesXtsStorageForNcaHeader = AesXtsStorage;
 
-    constexpr std::array<s32, NcaCryptoConfiguration::HeaderEncryptionKeyCount>
+    constexpr std::array<int32_t, NcaCryptoConfiguration::HeaderEncryptionKeyCount>
         HeaderKeyTypeValues = {
-            static_cast<s32>(KeyType::NcaHeaderKey1),
-            static_cast<s32>(KeyType::NcaHeaderKey2),
+            static_cast<int32_t>(KeyType::NcaHeaderKey1),
+            static_cast<int32_t>(KeyType::NcaHeaderKey2),
         };
 
-    std::array<std::array<u8, NcaCryptoConfiguration::Aes128KeySize>,
+    std::array<std::array<uint8_t, NcaCryptoConfiguration::Aes128KeySize>,
                NcaCryptoConfiguration::HeaderEncryptionKeyCount>
         header_decryption_keys;
     for (size_t i = 0; i < NcaCryptoConfiguration::HeaderEncryptionKeyCount; i++) {
@@ -80,7 +80,7 @@ Result NcaReader::Initialize(VirtualFile base_storage, const NcaCryptoConfigurat
     }
 
     // Create the header storage.
-    std::array<u8, AesXtsStorageForNcaHeader::IvSize> header_iv = {};
+    std::array<uint8_t, AesXtsStorageForNcaHeader::IvSize> header_iv = {};
     work_header_storage = std::make_shared<AesXtsStorageForNcaHeader>(
         base_storage, header_decryption_keys[0].data(), header_decryption_keys[1].data(),
         AesXtsStorageForNcaHeader::KeySize, header_iv.data(), AesXtsStorageForNcaHeader::IvSize,
@@ -111,10 +111,10 @@ Result NcaReader::Initialize(VirtualFile base_storage, const NcaCryptoConfigurat
 
     // Verify the header sign1.
     if (crypto_cfg.verify_sign1 != nullptr) {
-        const u8* sig = m_header.header_sign_1.data();
+        const uint8_t* sig = m_header.header_sign_1.data();
         const size_t sig_size = NcaHeader::HeaderSignSize;
-        const u8* msg =
-            static_cast<const u8*>(static_cast<const void*>(std::addressof(m_header.magic)));
+        const uint8_t* msg =
+            static_cast<const uint8_t*>(static_cast<const void*>(std::addressof(m_header.magic)));
         const size_t msg_size =
             NcaHeader::Size - NcaHeader::HeaderSignSize * NcaHeader::HeaderSignCount;
 
@@ -136,7 +136,7 @@ Result NcaReader::Initialize(VirtualFile base_storage, const NcaCryptoConfigurat
                  ResultInvalidNcaKeyIndex);
 
         // Check if we have a rights id.
-        constexpr const std::array<u8, NcaHeader::RightsIdSize> ZeroRightsId{};
+        constexpr const std::array<uint8_t, NcaHeader::RightsIdSize> ZeroRightsId{};
         if (std::memcmp(ZeroRightsId.data(), m_header.rights_id.data(), NcaHeader::RightsIdSize) == 0) {
             // If we don't, then we don't have an external key, so we need to generate decryption keys.
             crypto_cfg.generate_key(
@@ -304,14 +304,14 @@ void NcaReader::GetEncryptedKey(void* dst, size_t size) const {
     std::memcpy(dst, m_header.encrypted_key_area.data(), NcaHeader::EncryptedKeyAreaSize);
 }
 
-const void* NcaReader::GetDecryptionKey(s32 index) const {
+const void* NcaReader::GetDecryptionKey(int32_t index) const {
     ASSERT(m_body_storage != nullptr);
     ASSERT(0 <= index && index < NcaHeader::DecryptionKey_Count);
     return m_decryption_keys[index].data();
 }
 
 bool NcaReader::HasValidInternalKey() const {
-    for (s32 i = 0; i < NcaHeader::DecryptionKey_Count; i++) {
+    for (int32_t i = 0; i < NcaHeader::DecryptionKey_Count; i++) {
         if (std::memcmp(ZeroKey.data(), m_header.encrypted_key_area.data() + i * Aes128KeySize,
                         Aes128KeySize) != 0) {
             return true;

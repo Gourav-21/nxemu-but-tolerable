@@ -3,10 +3,10 @@
 
 #pragma once
 
-#include "yuzu_common/common_types.h"
+#include <cstdint>
 
 namespace FileSys {
 
-void AddCounter(void* counter, size_t counter_size, u64 value);
+void AddCounter(void* counter, size_t counter_size, uint64_t value);
 
 } // namespace FileSys

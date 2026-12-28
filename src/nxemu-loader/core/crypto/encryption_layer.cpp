@@ -31,7 +31,7 @@ bool EncryptionLayer::IsReadable() const {
     return true;
 }
 
-std::size_t EncryptionLayer::Write(const u8* data, std::size_t length, std::size_t offset) {
+std::size_t EncryptionLayer::Write(const uint8_t* data, std::size_t length, std::size_t offset) {
     return 0;
 }
 

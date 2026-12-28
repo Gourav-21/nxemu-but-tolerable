@@ -27,7 +27,7 @@ public:
     static constexpr size_t IvSize = 0x10;
 
 public:
-    static void MakeIv(void* dst, size_t dst_size, u64 upper, s64 offset);
+    static void MakeIv(void* dst, size_t dst_size, uint64_t upper, int64_t offset);
 
 public:
     AesCtrStorage(VirtualFile base, const void* key, size_t key_size, const void* iv,
@@ -39,8 +39,8 @@ public:
 
 private:
     VirtualFile m_base_storage;
-    std::array<u8, KeySize> m_key;
-    std::array<u8, IvSize> m_iv;
+    std::array<uint8_t, KeySize> m_key;
+    std::array<uint8_t, IvSize> m_iv;
     mutable std::mutex m_mutex;
     mutable std::optional<Core::Crypto::AESCipher<Core::Crypto::Key128>> m_cipher;
 };

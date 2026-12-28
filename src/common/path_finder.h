@@ -35,7 +35,7 @@ private:
 
     Path m_searchSpec;
     std::string m_basePath;
-#ifdef WIN32
+#ifdef _WIN32
     void * m_findHandle;
 #else
     void * m_findDir = nullptr;

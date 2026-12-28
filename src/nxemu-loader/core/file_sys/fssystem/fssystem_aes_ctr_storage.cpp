@@ -18,7 +18,7 @@
 
 namespace FileSys {
 
-void AesCtrStorage::MakeIv(void* dst, size_t dst_size, u64 upper, s64 offset) {
+void AesCtrStorage::MakeIv(void* dst, size_t dst_size, uint64_t upper, int64_t offset) {
     ASSERT(dst != nullptr);
     ASSERT(dst_size == IvSize);
     ASSERT(offset >= 0);
@@ -26,7 +26,7 @@ void AesCtrStorage::MakeIv(void* dst, size_t dst_size, u64 upper, s64 offset) {
     const uintptr_t out_addr = reinterpret_cast<uintptr_t>(dst);
 
     *reinterpret_cast<u64_be*>(out_addr + 0) = upper;
-    *reinterpret_cast<s64_be*>(out_addr + sizeof(u64)) = static_cast<s64>(offset / BlockSize);
+    *reinterpret_cast<s64_be*>(out_addr + sizeof(uint64_t)) = static_cast<int64_t>(offset / BlockSize);
 }
 
 AesCtrStorage::AesCtrStorage(VirtualFile base, const void* key, size_t key_size, const void* iv,
@@ -44,7 +44,7 @@ AesCtrStorage::AesCtrStorage(VirtualFile base, const void* key, size_t key_size,
     m_cipher.emplace(m_key, Core::Crypto::Mode::CTR);
 }
 
-size_t AesCtrStorage::Read(u8* buffer, size_t size, size_t offset) const {
+size_t AesCtrStorage::Read(uint8_t* buffer, size_t size, size_t offset) const {
     if (size == 0) {
         return size;
     }
@@ -55,7 +55,7 @@ size_t AesCtrStorage::Read(u8* buffer, size_t size, size_t offset) const {
 
     m_base_storage->Read(buffer, size, offset);
 
-    std::array<u8, IvSize> ctr;
+    std::array<uint8_t, IvSize> ctr;
     std::memcpy(ctr.data(), m_iv.data(), IvSize);
     AddCounter(ctr.data(), IvSize, offset / BlockSize);
 
@@ -66,7 +66,7 @@ size_t AesCtrStorage::Read(u8* buffer, size_t size, size_t offset) const {
     return size;
 }
 
-size_t AesCtrStorage::Write(const u8* buffer, size_t size, size_t offset) {
+size_t AesCtrStorage::Write(const uint8_t* buffer, size_t size, size_t offset) {
     if (size == 0) {
         return size;
     }
@@ -75,14 +75,14 @@ size_t AesCtrStorage::Write(const u8* buffer, size_t size, size_t offset) {
     ASSERT(Common::IsAligned(offset, BlockSize));
     ASSERT(Common::IsAligned(size, BlockSize));
 
-    std::array<u8, IvSize> ctr;
+    std::array<uint8_t, IvSize> ctr;
     std::memcpy(ctr.data(), m_iv.data(), IvSize);
     AddCounter(ctr.data(), IvSize, offset / BlockSize);
 
-    boost::container::static_vector<u8, BlockSize> pooled_buffer;
+    boost::container::static_vector<uint8_t, BlockSize> pooled_buffer;
     pooled_buffer.resize(BlockSize);
 
-    const u8* cur = buffer;
+    const uint8_t* cur = buffer;
     size_t remaining = size;
     size_t current_offset = offset;
 

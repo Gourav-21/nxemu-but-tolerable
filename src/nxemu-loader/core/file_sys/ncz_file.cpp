@@ -10,56 +10,56 @@
 #include <zstd.h>
 
 #include "core/crypto/aes_util.h"
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 
 namespace FileSys {
 
 namespace {
 
-constexpr u64 kNczSectionMagic = 0x4E544345535A434EULL; // "NCZSECTN"
-constexpr u64 kNczBlockMagic = 0x4B434F4C425A434EULL;   // "NCZBLOCK"
+constexpr uint64_t kNczSectionMagic = 0x4E544345535A434EULL; // "NCZSECTN"
+constexpr uint64_t kNczBlockMagic = 0x4B434F4C425A434EULL;   // "NCZBLOCK"
 constexpr std::size_t kMaxCachedBlocks = 8;
 
 #pragma pack(push, 1)
 struct NczBlockHeaderRaw {
-    u64 magic;
-    u8 version;
-    u8 type;
-    u8 unused;
-    u8 block_size_exponent;
-    u32 number_of_blocks;
-    u64 decompressed_size;
+    uint64_t magic;
+    uint8_t version;
+    uint8_t type;
+    uint8_t unused;
+    uint8_t block_size_exponent;
+    uint32_t number_of_blocks;
+    uint64_t decompressed_size;
 };
 #pragma pack(pop)
 static_assert(sizeof(NczBlockHeaderRaw) == 24, "NczBlockHeaderRaw must be 24 bytes");
 
-void AddCtrCounter(std::array<u8, 16>& ctr, u64 block_offset) {
-    u64 carry = block_offset;
+void AddCtrCounter(std::array<uint8_t, 16>& ctr, uint64_t block_offset) {
+    uint64_t carry = block_offset;
     for (int i = 15; i >= 0 && carry > 0; --i) {
-        const u64 sum = static_cast<u64>(ctr[i]) + (carry & 0xFFULL);
-        ctr[i] = static_cast<u8>(sum & 0xFFULL);
+        const uint64_t sum = static_cast<uint64_t>(ctr[i]) + (carry & 0xFFULL);
+        ctr[i] = static_cast<uint8_t>(sum & 0xFFULL);
         carry = (carry >> 8) + (sum >> 8);
     }
 }
 
-void EncryptSectionSlice(const NczSectionHeader& section, u8* data, std::size_t length,
+void EncryptSectionSlice(const NczSectionHeader& section, uint8_t* data, std::size_t length,
                          std::size_t nca_offset) {
     if (length == 0) {
         return;
     }
 
-    Core::Crypto::AESCipher<std::array<u8, 16>> cipher(section.crypto_key,
+    Core::Crypto::AESCipher<std::array<uint8_t, 16>> cipher(section.crypto_key,
                                                        Core::Crypto::Mode::CTR);
 
     const std::size_t head = nca_offset & 0xFULL;
     const std::size_t aligned_offset = nca_offset & ~std::size_t{0xF};
-    std::array<u8, 16> ctr = section.crypto_counter;
-    AddCtrCounter(ctr, static_cast<u64>(aligned_offset >> 4));
+    std::array<uint8_t, 16> ctr = section.crypto_counter;
+    AddCtrCounter(ctr, static_cast<uint64_t>(aligned_offset >> 4));
     cipher.SetIV(ctr);
 
     if (head != 0) {
         const std::size_t first_len = std::min(length, std::size_t{16} - head);
-        std::array<u8, 16> block{};
+        std::array<uint8_t, 16> block{};
         std::memcpy(block.data() + head, data, first_len);
         cipher.Transcode(block.data(), block.size(), block.data(), Core::Crypto::Op::Encrypt);
         std::memcpy(data, block.data() + head, first_len);
@@ -74,8 +74,8 @@ void EncryptSectionSlice(const NczSectionHeader& section, u8* data, std::size_t 
 }
 
 std::filesystem::path MakeTempSolidPath() {
-    static std::atomic<u64> counter{0};
-    const u64 id = counter.fetch_add(1, std::memory_order_relaxed);
+    static std::atomic<uint64_t> counter{0};
+    const uint64_t id = counter.fetch_add(1, std::memory_order_relaxed);
     std::error_code ec;
     auto base_dir = std::filesystem::temp_directory_path(ec);
     if (ec || base_dir.empty()) {
@@ -91,18 +91,18 @@ VirtualFile NczVfsFile::WrapIfNcz(VirtualFile file) {
         return file;
     }
 
-    std::array<u8, HeaderSize> header{};
+    std::array<uint8_t, HeaderSize> header{};
     if (file->Read(header.data(), header.size(), 0) != header.size()) {
         return file;
     }
 
-    u64 magic = 0;
-    u64 section_count = 0;
-    if (file->Read(reinterpret_cast<u8*>(&magic), sizeof(magic), HeaderSize) != sizeof(magic) ||
+    uint64_t magic = 0;
+    uint64_t section_count = 0;
+    if (file->Read(reinterpret_cast<uint8_t*>(&magic), sizeof(magic), HeaderSize) != sizeof(magic) ||
         magic != kNczSectionMagic) {
         return file;
     }
-    if (file->Read(reinterpret_cast<u8*>(&section_count), sizeof(section_count), HeaderSize + 8) !=
+    if (file->Read(reinterpret_cast<uint8_t*>(&section_count), sizeof(section_count), HeaderSize + 8) !=
             sizeof(section_count) ||
         section_count == 0 || section_count > 1024) {
         return file;
@@ -115,7 +115,7 @@ VirtualFile NczVfsFile::WrapIfNcz(VirtualFile file) {
     }
 
     std::vector<NczSectionHeader> sections(static_cast<std::size_t>(section_count));
-    if (file->Read(reinterpret_cast<u8*>(sections.data()), sections_bytes, sections_offset) !=
+    if (file->Read(reinterpret_cast<uint8_t*>(sections.data()), sections_bytes, sections_offset) !=
         sections_bytes) {
         return file;
     }
@@ -128,13 +128,13 @@ VirtualFile NczVfsFile::WrapIfNcz(VirtualFile file) {
     std::size_t data_start_offset = sections_offset + sections_bytes;
     bool has_block_header = false;
     std::size_t block_size = 0;
-    u64 decompressed_size = 0;
-    std::vector<u32> block_sizes;
+    uint64_t decompressed_size = 0;
+    std::vector<uint32_t> block_sizes;
     std::vector<std::size_t> block_offsets;
 
     if (file->GetSize() >= data_start_offset + sizeof(NczBlockHeaderRaw)) {
         NczBlockHeaderRaw block_hdr{};
-        if (file->Read(reinterpret_cast<u8*>(&block_hdr), sizeof(block_hdr), data_start_offset) ==
+        if (file->Read(reinterpret_cast<uint8_t*>(&block_hdr), sizeof(block_hdr), data_start_offset) ==
                 sizeof(block_hdr) &&
             block_hdr.magic == kNczBlockMagic) {
             if (block_hdr.version != 2 || (block_hdr.type != 0 && block_hdr.type != 1) ||
@@ -151,13 +151,13 @@ VirtualFile NczVfsFile::WrapIfNcz(VirtualFile file) {
 
             const std::size_t sizes_offset = data_start_offset + sizeof(NczBlockHeaderRaw);
             const std::size_t sizes_bytes =
-                static_cast<std::size_t>(block_hdr.number_of_blocks) * sizeof(u32);
+                static_cast<std::size_t>(block_hdr.number_of_blocks) * sizeof(uint32_t);
             if (file->GetSize() < sizes_offset + sizes_bytes) {
                 return file;
             }
 
             block_sizes.resize(block_hdr.number_of_blocks);
-            if (file->Read(reinterpret_cast<u8*>(block_sizes.data()), sizes_bytes, sizes_offset) !=
+            if (file->Read(reinterpret_cast<uint8_t*>(block_sizes.data()), sizes_bytes, sizes_offset) !=
                 sizes_bytes) {
                 return file;
             }
@@ -178,10 +178,10 @@ VirtualFile NczVfsFile::WrapIfNcz(VirtualFile file) {
         std::move(block_offsets)));
 }
 
-NczVfsFile::NczVfsFile(VirtualFile base_file, std::array<u8, HeaderSize> header,
+NczVfsFile::NczVfsFile(VirtualFile base_file, std::array<uint8_t, HeaderSize> header,
                        std::vector<NczSectionHeader> sections, std::size_t total_size,
                        std::size_t data_start_offset, bool has_block_header, std::size_t block_size,
-                       u64 decompressed_size, std::vector<u32> block_sizes,
+                       uint64_t decompressed_size, std::vector<uint32_t> block_sizes,
                        std::vector<std::size_t> block_offsets)
     : m_base_file(std::move(base_file)), m_header(header), m_sections(std::move(sections)),
       m_total_size(total_size), m_data_start_offset(data_start_offset),
@@ -220,7 +220,7 @@ bool NczVfsFile::IsReadable() const {
     return m_base_file->IsReadable();
 }
 
-std::size_t NczVfsFile::Write(const u8*, std::size_t, std::size_t) {
+std::size_t NczVfsFile::Write(const uint8_t*, std::size_t, std::size_t) {
     return 0;
 }
 
@@ -228,7 +228,7 @@ bool NczVfsFile::Rename(std::string_view) {
     return false;
 }
 
-bool NczVfsFile::ReadBlock(std::size_t block_index, std::vector<u8>& out_block) const {
+bool NczVfsFile::ReadBlock(std::size_t block_index, std::vector<uint8_t>& out_block) const {
     if (block_index >= m_block_sizes.size()) {
         return false;
     }
@@ -243,19 +243,19 @@ bool NczVfsFile::ReadBlock(std::size_t block_index, std::vector<u8>& out_block) 
         }
     }
 
-    const u64 remaining =
-        m_decompressed_size - static_cast<u64>(block_index) * static_cast<u64>(m_block_size);
+    const uint64_t remaining =
+        m_decompressed_size - static_cast<uint64_t>(block_index) * static_cast<uint64_t>(m_block_size);
     const std::size_t expected_size =
-        static_cast<std::size_t>(std::min<u64>(m_block_size, remaining));
-    const u32 compressed_size = m_block_sizes[block_index];
+        static_cast<std::size_t>(std::min<uint64_t>(m_block_size, remaining));
+    const uint32_t compressed_size = m_block_sizes[block_index];
 
-    std::vector<u8> compressed(compressed_size);
+    std::vector<uint8_t> compressed(compressed_size);
     if (m_base_file->Read(compressed.data(), compressed.size(), m_block_offsets[block_index]) !=
         compressed.size()) {
         return false;
     }
 
-    std::vector<u8> decompressed(expected_size);
+    std::vector<uint8_t> decompressed(expected_size);
     const std::size_t res = ZSTD_decompress(decompressed.data(), decompressed.size(),
                                             compressed.data(), compressed.size());
     if (ZSTD_isError(res)) {
@@ -314,8 +314,8 @@ bool NczVfsFile::EnsureSolidDecompressed() const {
 
     constexpr std::size_t kInChunk = 1024 * 1024;
     constexpr std::size_t kOutChunk = 1024 * 1024;
-    std::vector<u8> in_buf(kInChunk);
-    std::vector<u8> out_buf(kOutChunk);
+    std::vector<uint8_t> in_buf(kInChunk);
+    std::vector<uint8_t> out_buf(kOutChunk);
 
     std::size_t file_pos = m_data_start_offset;
     const std::size_t file_size = m_base_file->GetSize();
@@ -367,7 +367,7 @@ bool NczVfsFile::EnsureSolidDecompressed() const {
     return true;
 }
 
-bool NczVfsFile::ReadPlaintext(u8* data, std::size_t length, std::size_t offset) const {
+bool NczVfsFile::ReadPlaintext(uint8_t* data, std::size_t length, std::size_t offset) const {
     if (offset < HeaderSize) {
         return false;
     }
@@ -376,8 +376,8 @@ bool NczVfsFile::ReadPlaintext(u8* data, std::size_t length, std::size_t offset)
     if (m_has_block_header) {
         std::size_t remaining = length;
         std::size_t cur_body_offset = body_offset;
-        u8* dst = data;
-        std::vector<u8> block_buf;
+        uint8_t* dst = data;
+        std::vector<uint8_t> block_buf;
 
         while (remaining > 0) {
             const std::size_t block_index = cur_body_offset / m_block_size;
@@ -409,7 +409,7 @@ bool NczVfsFile::ReadPlaintext(u8* data, std::size_t length, std::size_t offset)
     return in.gcount() == static_cast<std::streamsize>(length);
 }
 
-std::size_t NczVfsFile::Read(u8* data, std::size_t length, std::size_t offset) const {
+std::size_t NczVfsFile::Read(uint8_t* data, std::size_t length, std::size_t offset) const {
     if (data == nullptr || length == 0 || offset >= m_total_size) {
         return 0;
     }
@@ -417,7 +417,7 @@ std::size_t NczVfsFile::Read(u8* data, std::size_t length, std::size_t offset) c
     const std::size_t total_to_read = std::min(length, m_total_size - offset);
     std::size_t remaining = total_to_read;
     std::size_t cur_offset = offset;
-    u8* dst = data;
+    uint8_t* dst = data;
 
     if (cur_offset < HeaderSize) {
         const std::size_t header_copy = std::min(remaining, HeaderSize - cur_offset);

@@ -1854,7 +1854,7 @@ bool OwnCompiler::LowerInst(u32 g) {
             };
             const auto emit = [this, o, d, a, b, cc, three, two, constant, wide, imm = constant ? Imm(i, 1 - first) : 0] {
                 if (constant) {
-                    EmitWithConstant(imm, [=, this](const Label& at) { two(wide ? qword[rip + at] : dword[rip + at]); });
+                    EmitWithConstant(imm, [=, this](Label& at) { two(wide ? qword[rip + at] : dword[rip + at]); });
                     return;
                 }
                 if (!three) {

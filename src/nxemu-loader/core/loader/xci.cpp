@@ -5,7 +5,7 @@
 #include <vector>
 
 #include <cstdint>
-#include "yuzu_common/logging/log.h"
+#include "module_common/log.h"
 #include "common/asserts.h"
 #include "core/core.h"
 #include "core/file_sys/card_image.h"

@@ -16,39 +16,39 @@ namespace FileSys {
 namespace {
 
 void GenerateKey(void* dst_key, size_t dst_key_size, const void* src_key, size_t src_key_size,
-                 s32 key_type) {
-    if (key_type == static_cast<s32>(KeyType::ZeroKey)) {
+                 int32_t key_type) {
+    if (key_type == static_cast<int32_t>(KeyType::ZeroKey)) {
         std::memset(dst_key, 0, dst_key_size);
         return;
     }
 
-    if (key_type == static_cast<s32>(KeyType::InvalidKey) ||
-        key_type < static_cast<s32>(KeyType::ZeroKey) ||
-        key_type >= static_cast<s32>(KeyType::NcaExternalKey)) {
+    if (key_type == static_cast<int32_t>(KeyType::InvalidKey) ||
+        key_type < static_cast<int32_t>(KeyType::ZeroKey) ||
+        key_type >= static_cast<int32_t>(KeyType::NcaExternalKey)) {
         std::memset(dst_key, 0xFF, dst_key_size);
         return;
     }
 
     const auto& instance = Core::Crypto::KeyManager::Instance();
 
-    if (key_type == static_cast<s32>(KeyType::NcaHeaderKey1) ||
-        key_type == static_cast<s32>(KeyType::NcaHeaderKey2)) {
-        const s32 key_index = static_cast<s32>(KeyType::NcaHeaderKey2) == key_type;
+    if (key_type == static_cast<int32_t>(KeyType::NcaHeaderKey1) ||
+        key_type == static_cast<int32_t>(KeyType::NcaHeaderKey2)) {
+        const int32_t key_index = static_cast<int32_t>(KeyType::NcaHeaderKey2) == key_type;
         const auto key = instance.GetKey(Core::Crypto::S256KeyType::Header);
         std::memcpy(dst_key, key.data() + key_index * 0x10,
                     (std::min)(dst_key_size, key.size() / 2));
         return;
     }
 
-    const s32 key_generation =
+    const int32_t key_generation =
         (std::max)(key_type / NcaCryptoConfiguration::KeyAreaEncryptionKeyIndexCount, 1) - 1;
-    const s32 key_index = key_type % NcaCryptoConfiguration::KeyAreaEncryptionKeyIndexCount;
+    const int32_t key_index = key_type % NcaCryptoConfiguration::KeyAreaEncryptionKeyIndexCount;
 
     Core::Crypto::AESCipher<Core::Crypto::Key128> cipher(
         instance.GetKey(Core::Crypto::S128KeyType::KeyArea, key_generation, key_index),
         Core::Crypto::Mode::ECB);
-    cipher.Transcode(reinterpret_cast<const u8*>(src_key), src_key_size,
-                     reinterpret_cast<u8*>(dst_key), Core::Crypto::Op::Decrypt);
+    cipher.Transcode(reinterpret_cast<const uint8_t*>(src_key), src_key_size,
+                     reinterpret_cast<uint8_t*>(dst_key), Core::Crypto::Op::Decrypt);
 }
 
 } // namespace

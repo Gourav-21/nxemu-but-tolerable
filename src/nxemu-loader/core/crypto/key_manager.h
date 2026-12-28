@@ -15,12 +15,22 @@
 #include <string>
 #include <variant>
 
+#include <cstdint>
 #include "core/file_sys/vfs/vfs.h"
 #include "yuzu_common/common_funcs.h"
-#include "yuzu_common/common_types.h"
 #include <nxemu-module-spec/system_loader.h>
 
 namespace Core::Crypto {
+
+using u8 = uint8_t;
+using u16 = uint16_t;
+using u32 = uint32_t;
+using u64 = uint64_t;
+using s8 = int8_t;
+using s16 = int16_t;
+using s32 = int32_t;
+using s64 = int64_t;
+using u128 = std::array<uint64_t, 2>;
 
 using Key128 = std::array<u8, 0x10>;
 using Key256 = std::array<u8, 0x20>;

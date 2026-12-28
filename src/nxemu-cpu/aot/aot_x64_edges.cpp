@@ -276,7 +276,7 @@ void OwnCompiler::EmitEdgeWrites(const EdgeWrites* w, int s, bool poll, const st
         const bool wide = w->flags == O(Op::FPCompare64);
         if (owed && !w->flags_live) {
             if (w->b.kind == Place::Constant) {
-                const Label& at = float_constants[w->b.imm];
+                Label& at = float_constants[w->b.imm];
                 wide ? c.vucomisd(X(w->a.index), qword[rip + at]) : c.vucomiss(X(w->a.index), dword[rip + at]);
             } else {
                 wide ? c.vucomisd(X(w->a.index), X(w->b.index)) : c.vucomiss(X(w->a.index), X(w->b.index));

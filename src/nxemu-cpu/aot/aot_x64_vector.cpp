@@ -17,7 +17,7 @@ void OwnCompiler::LoadBroadcast(const Xmm& x, u64 imm) {
     } else if (imm == ~u64{0}) {
         c.vpcmpeqd(x, x, x);
     } else {
-        EmitWithConstant(imm, [this, x](const Label& at) { c.vpbroadcastq(x, qword[rip + at]); });
+        EmitWithConstant(imm, [this, x](Label& at) { c.vpbroadcastq(x, qword[rip + at]); });
     }
 }
 
@@ -237,7 +237,7 @@ bool OwnCompiler::LowerVectorOp(const InstRec& i, u32 g) {
                         : op == Op::VectorReverseElementsInLongGroups8  ? 7
                                                                         : 6;
         LoadConstant(t, 0x0706050403020100ull ^ bytes(flip));
-        EmitWithConstant(0x0F0E0D0C0B0A0908ull ^ bytes(flip), [this, t](const Label& at) { c.vpinsrq(t, t, qword[rip + at], 1); });
+        EmitWithConstant(0x0F0E0D0C0B0A0908ull ^ bytes(flip), [this, t](Label& at) { c.vpinsrq(t, t, qword[rip + at], 1); });
         c.vpshufb(DefXmm(g), a, t);
         return true;
     }
