@@ -8,6 +8,15 @@
 #include <array>
 #include <cstring>
 
+#if defined(_M_X64) || defined(__x86_64__)
+#include <wmmintrin.h>
+#ifdef _MSC_VER
+#include <intrin.h>
+#else
+#include <cpuid.h>
+#endif
+#endif
+
 #include "core/crypto/aes_util.h"
 #include "core/crypto/key_manager.h"
 #include "common/asserts.h"
@@ -81,8 +90,84 @@ u8 Multiply(u8 x, u8 y) {
 }
 
 struct AesKeySchedule {
-    std::array<u8, 240> round_key{};
+    alignas(16) std::array<u8, 240> round_key{};
+    alignas(16) std::array<u8, 240> dec_round_key{};
     std::size_t nr = 10;
+
+#if defined(_M_X64) || defined(__x86_64__)
+#if defined(__GNUC__) || defined(__clang__)
+#define NXEMU_AESNI_TARGET __attribute__((target("aes,sse2")))
+#else
+#define NXEMU_AESNI_TARGET
+#endif
+
+    static bool HasAesNi() {
+        static const bool supported = []() {
+#ifdef _MSC_VER
+            int info[4]{};
+            __cpuid(info, 1);
+            return (info[2] & (1 << 25)) != 0;
+#else
+            unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+            if (__get_cpuid(1, &eax, &ebx, &ecx, &edx) == 0) {
+                return false;
+            }
+            return (ecx & (1u << 25)) != 0;
+#endif
+        }();
+        return supported;
+    }
+
+    NXEMU_AESNI_TARGET void InitAesNiDecryptKeys() {
+        const auto* enc = reinterpret_cast<const __m128i*>(round_key.data());
+        auto* dec = reinterpret_cast<__m128i*>(dec_round_key.data());
+        _mm_storeu_si128(&dec[0], _mm_loadu_si128(&enc[nr]));
+        for (std::size_t r = 1; r < nr; ++r) {
+            _mm_storeu_si128(&dec[r], _mm_aesimc_si128(_mm_loadu_si128(&enc[nr - r])));
+        }
+        _mm_storeu_si128(&dec[nr], _mm_loadu_si128(&enc[0]));
+    }
+
+    NXEMU_AESNI_TARGET __m128i EncryptBlockNi(__m128i block) const {
+        const auto* rk = reinterpret_cast<const __m128i*>(round_key.data());
+        block = _mm_xor_si128(block, _mm_loadu_si128(&rk[0]));
+        for (std::size_t r = 1; r < nr; ++r) {
+            block = _mm_aesenc_si128(block, _mm_loadu_si128(&rk[r]));
+        }
+        return _mm_aesenclast_si128(block, _mm_loadu_si128(&rk[nr]));
+    }
+
+    NXEMU_AESNI_TARGET __m128i DecryptBlockNi(__m128i block) const {
+        const auto* drk = reinterpret_cast<const __m128i*>(dec_round_key.data());
+        block = _mm_xor_si128(block, _mm_loadu_si128(&drk[0]));
+        for (std::size_t r = 1; r < nr; ++r) {
+            block = _mm_aesdec_si128(block, _mm_loadu_si128(&drk[r]));
+        }
+        return _mm_aesdeclast_si128(block, _mm_loadu_si128(&drk[nr]));
+    }
+
+    NXEMU_AESNI_TARGET void Encrypt4BlocksNi(__m128i& b0, __m128i& b1, __m128i& b2,
+                                             __m128i& b3) const {
+        const auto* rk = reinterpret_cast<const __m128i*>(round_key.data());
+        const __m128i k0 = _mm_loadu_si128(&rk[0]);
+        b0 = _mm_xor_si128(b0, k0);
+        b1 = _mm_xor_si128(b1, k0);
+        b2 = _mm_xor_si128(b2, k0);
+        b3 = _mm_xor_si128(b3, k0);
+        for (std::size_t r = 1; r < nr; ++r) {
+            const __m128i kr = _mm_loadu_si128(&rk[r]);
+            b0 = _mm_aesenc_si128(b0, kr);
+            b1 = _mm_aesenc_si128(b1, kr);
+            b2 = _mm_aesenc_si128(b2, kr);
+            b3 = _mm_aesenc_si128(b3, kr);
+        }
+        const __m128i kn = _mm_loadu_si128(&rk[nr]);
+        b0 = _mm_aesenclast_si128(b0, kn);
+        b1 = _mm_aesenclast_si128(b1, kn);
+        b2 = _mm_aesenclast_si128(b2, kn);
+        b3 = _mm_aesenclast_si128(b3, kn);
+    }
+#endif
 
     void Init(const u8* key, std::size_t key_bytes) {
         const std::size_t nk = key_bytes / 4;
@@ -119,6 +204,11 @@ struct AesKeySchedule {
             round_key[j + 2] = round_key[m + 2] ^ temp[2];
             round_key[j + 3] = round_key[m + 3] ^ temp[3];
         }
+#if defined(_M_X64) || defined(__x86_64__)
+        if (HasAesNi()) {
+            InitAesNiDecryptKeys();
+        }
+#endif
     }
 
     void AddRoundKey(std::size_t round, u8 state[16]) const {
@@ -129,6 +219,13 @@ struct AesKeySchedule {
     }
 
     void EncryptBlock(const u8* in, u8* out) const {
+#if defined(_M_X64) || defined(__x86_64__)
+        if (HasAesNi()) {
+            const __m128i block = _mm_loadu_si128(reinterpret_cast<const __m128i*>(in));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(out), EncryptBlockNi(block));
+            return;
+        }
+#endif
         u8 s[16];
         std::memcpy(s, in, 16);
         AddRoundKey(0, s);
@@ -173,6 +270,13 @@ struct AesKeySchedule {
     }
 
     void DecryptBlock(const u8* in, u8* out) const {
+#if defined(_M_X64) || defined(__x86_64__)
+        if (HasAesNi()) {
+            const __m128i block = _mm_loadu_si128(reinterpret_cast<const __m128i*>(in));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(out), DecryptBlockNi(block));
+            return;
+        }
+#endif
         u8 s[16];
         std::memcpy(s, in, 16);
         AddRoundKey(nr, s);
@@ -301,6 +405,37 @@ void AESCipher<Key>::Transcode(const u8* src, std::size_t size, u8* dest, Op op)
         std::array<u8, AesBlockBytes> counter = ctx->iv;
         std::array<u8, AesBlockBytes> keystream{};
         std::size_t offset = 0;
+#if defined(_M_X64) || defined(__x86_64__)
+        if (AesKeySchedule::HasAesNi()) {
+            while (offset + AesBlockBytes * 4 <= size) {
+                __m128i b0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(counter.data()));
+                IncrementCounter(counter);
+                __m128i b1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(counter.data()));
+                IncrementCounter(counter);
+                __m128i b2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(counter.data()));
+                IncrementCounter(counter);
+                __m128i b3 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(counter.data()));
+                IncrementCounter(counter);
+
+                ctx->key1.Encrypt4BlocksNi(b0, b1, b2, b3);
+
+                b0 = _mm_xor_si128(
+                    b0, _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + offset + 0)));
+                b1 = _mm_xor_si128(
+                    b1, _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + offset + 16)));
+                b2 = _mm_xor_si128(
+                    b2, _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + offset + 32)));
+                b3 = _mm_xor_si128(
+                    b3, _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + offset + 48)));
+
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(dest + offset + 0), b0);
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(dest + offset + 16), b1);
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(dest + offset + 32), b2);
+                _mm_storeu_si128(reinterpret_cast<__m128i*>(dest + offset + 48), b3);
+                offset += AesBlockBytes * 4;
+            }
+        }
+#endif
         while (offset < size) {
             ctx->key1.EncryptBlock(counter.data(), keystream.data());
             const std::size_t chunk = (std::min)(AesBlockBytes, size - offset);
