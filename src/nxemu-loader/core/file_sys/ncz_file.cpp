@@ -190,6 +190,9 @@ NczVfsFile::NczVfsFile(VirtualFile base_file, std::array<uint8_t, HeaderSize> he
       m_block_offsets(std::move(block_offsets)) {}
 
 NczVfsFile::~NczVfsFile() {
+    if (m_solid_stream.is_open()) {
+        m_solid_stream.close();
+    }
     if (!m_solid_temp_path.empty()) {
         std::error_code ec;
         std::filesystem::remove(m_solid_temp_path, ec);
@@ -228,9 +231,10 @@ bool NczVfsFile::Rename(std::string_view) {
     return false;
 }
 
-bool NczVfsFile::ReadBlock(std::size_t block_index, std::vector<uint8_t>& out_block) const {
-    if (block_index >= m_block_sizes.size()) {
-        return false;
+std::size_t NczVfsFile::ReadBlockSlice(std::size_t block_index, std::size_t in_block_offset,
+                                       uint8_t* dst, std::size_t max_len) const {
+    if (block_index >= m_block_sizes.size() || max_len == 0) {
+        return 0;
     }
 
     {
@@ -238,8 +242,13 @@ bool NczVfsFile::ReadBlock(std::size_t block_index, std::vector<uint8_t>& out_bl
         const auto it = m_block_cache_map.find(block_index);
         if (it != m_block_cache_map.end()) {
             m_block_cache.splice(m_block_cache.begin(), m_block_cache, it->second);
-            out_block = it->second->second;
-            return true;
+            const auto& cached = it->second->second;
+            if (in_block_offset >= cached.size()) {
+                return 0;
+            }
+            const std::size_t copy_len = std::min(max_len, cached.size() - in_block_offset);
+            std::memcpy(dst, cached.data() + in_block_offset, copy_len);
+            return copy_len;
         }
     }
 
@@ -252,7 +261,7 @@ bool NczVfsFile::ReadBlock(std::size_t block_index, std::vector<uint8_t>& out_bl
     std::vector<uint8_t> compressed(compressed_size);
     if (m_base_file->Read(compressed.data(), compressed.size(), m_block_offsets[block_index]) !=
         compressed.size()) {
-        return false;
+        return 0;
     }
 
     std::vector<uint8_t> decompressed(expected_size);
@@ -265,11 +274,17 @@ bool NczVfsFile::ReadBlock(std::size_t block_index, std::vector<uint8_t>& out_bl
         } else {
             LOG_ERROR(Service_FS, "NCZ block {} decompression failed in {}: {}", block_index,
                       m_base_file->GetName(), ZSTD_getErrorName(res));
-            return false;
+            return 0;
         }
     } else if (res != expected_size) {
         decompressed.resize(res);
     }
+
+    if (in_block_offset >= decompressed.size()) {
+        return 0;
+    }
+    const std::size_t copy_len = std::min(max_len, decompressed.size() - in_block_offset);
+    std::memcpy(dst, decompressed.data() + in_block_offset, copy_len);
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -280,13 +295,12 @@ bool NczVfsFile::ReadBlock(std::size_t block_index, std::vector<uint8_t>& out_bl
                 m_block_cache_map.erase(last_key);
                 m_block_cache.pop_back();
             }
-            m_block_cache.emplace_front(block_index, decompressed);
+            m_block_cache.emplace_front(block_index, std::move(decompressed));
             m_block_cache_map[block_index] = m_block_cache.begin();
         }
     }
 
-    out_block = std::move(decompressed);
-    return true;
+    return copy_len;
 }
 
 bool NczVfsFile::EnsureSolidDecompressed() const {
@@ -377,17 +391,15 @@ bool NczVfsFile::ReadPlaintext(uint8_t* data, std::size_t length, std::size_t of
         std::size_t remaining = length;
         std::size_t cur_body_offset = body_offset;
         uint8_t* dst = data;
-        std::vector<uint8_t> block_buf;
 
         while (remaining > 0) {
             const std::size_t block_index = cur_body_offset / m_block_size;
             const std::size_t in_block_offset = cur_body_offset % m_block_size;
-            if (!ReadBlock(block_index, block_buf) || in_block_offset >= block_buf.size()) {
+            const std::size_t copy_len =
+                ReadBlockSlice(block_index, in_block_offset, dst, remaining);
+            if (copy_len == 0) {
                 return false;
             }
-            const std::size_t copy_len =
-                std::min(remaining, block_buf.size() - in_block_offset);
-            std::memcpy(dst, block_buf.data() + in_block_offset, copy_len);
             dst += copy_len;
             cur_body_offset += copy_len;
             remaining -= copy_len;
@@ -400,13 +412,17 @@ bool NczVfsFile::ReadPlaintext(uint8_t* data, std::size_t length, std::size_t of
     }
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    std::ifstream in(m_solid_temp_path, std::ios::binary);
-    if (!in.is_open()) {
-        return false;
+    if (!m_solid_stream.is_open()) {
+        m_solid_stream.open(m_solid_temp_path, std::ios::binary);
+        if (!m_solid_stream.is_open()) {
+            return false;
+        }
+    } else {
+        m_solid_stream.clear();
     }
-    in.seekg(static_cast<std::streamoff>(body_offset));
-    in.read(reinterpret_cast<char*>(data), static_cast<std::streamsize>(length));
-    return in.gcount() == static_cast<std::streamsize>(length);
+    m_solid_stream.seekg(static_cast<std::streamoff>(body_offset));
+    m_solid_stream.read(reinterpret_cast<char*>(data), static_cast<std::streamsize>(length));
+    return m_solid_stream.gcount() == static_cast<std::streamsize>(length);
 }
 
 std::size_t NczVfsFile::Read(uint8_t* data, std::size_t length, std::size_t offset) const {

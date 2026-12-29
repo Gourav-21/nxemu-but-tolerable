@@ -46,8 +46,11 @@ std::size_t CTREncryptionLayer::Read(u8* data, std::size_t length, std::size_t o
         if (got <= intra_block)
             return total_read;
 
-        UpdateIV(base_offset + aligned_offset);
-        cipher.Transcode(block.data(), got, block.data(), Op::Decrypt);
+        {
+            std::scoped_lock lk{mutex};
+            UpdateIV(base_offset + aligned_offset);
+            cipher.Transcode(block.data(), got, block.data(), Op::Decrypt);
+        }
 
         const std::size_t available = got - intra_block;
         const std::size_t to_copy = std::min<std::size_t>(remaining, available);
@@ -72,8 +75,11 @@ std::size_t CTREncryptionLayer::Read(u8* data, std::size_t length, std::size_t o
         if (got == 0)
             break;
 
-        UpdateIV(base_offset + current_offset);
-        cipher.Transcode(out, got, out, Op::Decrypt);
+        {
+            std::scoped_lock lk{mutex};
+            UpdateIV(base_offset + current_offset);
+            cipher.Transcode(out, got, out, Op::Decrypt);
+        }
 
         out += got;
         current_offset += got;
@@ -90,8 +96,11 @@ std::size_t CTREncryptionLayer::Read(u8* data, std::size_t length, std::size_t o
         if (got == 0)
             return total_read;
 
-        UpdateIV(base_offset + current_offset);
-        cipher.Transcode(block.data(), got, block.data(), Op::Decrypt);
+        {
+            std::scoped_lock lk{mutex};
+            UpdateIV(base_offset + current_offset);
+            cipher.Transcode(block.data(), got, block.data(), Op::Decrypt);
+        }
 
         const std::size_t to_copy = std::min<std::size_t>(remaining, got);
         std::memcpy(out, block.data(), to_copy);
@@ -102,6 +111,7 @@ std::size_t CTREncryptionLayer::Read(u8* data, std::size_t length, std::size_t o
 }
 
 void CTREncryptionLayer::SetIV(const IVData& iv_) {
+    std::scoped_lock lk{mutex};
     iv = iv_;
 }
 

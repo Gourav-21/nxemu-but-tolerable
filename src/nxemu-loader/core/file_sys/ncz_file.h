@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -53,7 +54,8 @@ private:
                std::vector<std::size_t> block_offsets);
 
     bool ReadPlaintext(uint8_t* data, std::size_t length, std::size_t offset) const;
-    bool ReadBlock(std::size_t block_index, std::vector<uint8_t>& out_block) const;
+    std::size_t ReadBlockSlice(std::size_t block_index, std::size_t in_block_offset, uint8_t* dst,
+                               std::size_t max_len) const;
     bool EnsureSolidDecompressed() const;
 
     VirtualFile m_base_file;
@@ -77,6 +79,7 @@ private:
     mutable bool m_solid_ready = false;
     mutable bool m_solid_failed = false;
     mutable std::filesystem::path m_solid_temp_path;
+    mutable std::ifstream m_solid_stream;
 };
 
 } // namespace FileSys

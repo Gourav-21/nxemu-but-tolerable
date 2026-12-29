@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <mutex>
 
 #include "core/crypto/aes_util.h"
 #include "core/crypto/encryption_layer.h"
@@ -26,6 +27,7 @@ private:
     std::size_t base_offset;
 
     // Must be mutable as operations modify cipher contexts.
+    mutable std::mutex mutex;
     mutable AESCipher<Key128> cipher;
     mutable IVData iv{};
 

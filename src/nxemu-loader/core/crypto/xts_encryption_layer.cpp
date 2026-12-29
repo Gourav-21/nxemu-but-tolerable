@@ -28,7 +28,7 @@ std::size_t XTSEncryptionLayer::Read(u8* data, std::size_t length, std::size_t o
     std::size_t current_offset = offset;
     std::size_t total_read = 0;
 
-    std::array<u8, XTS_SECTOR_SIZE> sector{};
+    std::array<u8, XTS_SECTOR_SIZE * PrefetchSectors> buffer{};
 
     while (remaining > 0) {
         const std::size_t sector_index = current_offset / XTS_SECTOR_SIZE;
@@ -38,29 +38,37 @@ std::size_t XTSEncryptionLayer::Read(u8* data, std::size_t length, std::size_t o
             PrefetchSectors,
             (remaining + sector_offset + XTS_SECTOR_SIZE - 1) / XTS_SECTOR_SIZE);
 
-        for (std::size_t s = 0; s < sectors_to_read && remaining > 0; ++s) {
-            const std::size_t index = sector_index + s;
-            const std::size_t read_offset = index * XTS_SECTOR_SIZE;
-            const std::size_t got = base->Read(sector.data(), XTS_SECTOR_SIZE, read_offset);
-            if (got == 0)
-                return total_read;
+        const std::size_t request_bytes = sectors_to_read * XTS_SECTOR_SIZE;
+        const std::size_t read_offset = sector_index * XTS_SECTOR_SIZE;
+        const std::size_t got = base->Read(buffer.data(), request_bytes, read_offset);
+        if (got == 0)
+            return total_read;
 
-            if (got < XTS_SECTOR_SIZE)
-                std::memset(sector.data() + got, 0, XTS_SECTOR_SIZE - got);
+        const std::size_t full_sectors = (got + XTS_SECTOR_SIZE - 1) / XTS_SECTOR_SIZE;
+        const std::size_t decrypt_bytes = full_sectors * XTS_SECTOR_SIZE;
+        if (got < decrypt_bytes)
+            std::memset(buffer.data() + got, 0, decrypt_bytes - got);
 
-            cipher.XTSTranscode(sector.data(), XTS_SECTOR_SIZE, sector.data(), index, XTS_SECTOR_SIZE,
-                                Op::Decrypt);
-
-            const std::size_t local_offset = (s == 0) ? sector_offset : 0;
-            const std::size_t available = XTS_SECTOR_SIZE - local_offset;
-            const std::size_t to_copy = std::min<std::size_t>(available, remaining);
-            std::memcpy(out, sector.data() + local_offset, to_copy);
-
-            out += to_copy;
-            current_offset += to_copy;
-            remaining -= to_copy;
-            total_read += to_copy;
+        {
+            std::scoped_lock lk{mutex};
+            cipher.XTSTranscode(buffer.data(), decrypt_bytes, buffer.data(), sector_index,
+                                XTS_SECTOR_SIZE, Op::Decrypt);
         }
+
+        const std::size_t available = got > sector_offset ? got - sector_offset : 0;
+        if (available == 0)
+            return total_read;
+
+        const std::size_t to_copy = std::min<std::size_t>(available, remaining);
+        std::memcpy(out, buffer.data() + sector_offset, to_copy);
+
+        out += to_copy;
+        current_offset += to_copy;
+        remaining -= to_copy;
+        total_read += to_copy;
+
+        if (got < request_bytes)
+            return total_read;
     }
 
     return total_read;
