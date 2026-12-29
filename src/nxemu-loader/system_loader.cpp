@@ -23,6 +23,7 @@
 #include "core/file_sys/vfs/vfs_types.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/hle/service/set/settings_types.h"
+#include "core/loader/function_hooks.h"
 #include "core/loader/loader.h"
 #include "firmware_install.h"
 #include "game_list_cache.h"
@@ -176,6 +177,7 @@ struct Systemloader::Impl
     std::shared_ptr<Loader::AppLoader> m_appLoader;
     std::unique_ptr<PreparedRom> m_preparedRom;
     std::atomic<bool> m_prepareCancelled{false};
+    Loader::FunctionHooks m_functionHooks;
     Systemloader & m_loader;
     ISystemModules & m_modules;
     /// RealVfsFilesystem instance
@@ -247,6 +249,16 @@ void Systemloader::SetCheatTarget(uint64_t title_id, uint64_t process_id,
         impl->cheat_target = Impl::CheatTarget{title_id, process_id, build_id, main_address, main_size};
     }
     LoadCheats(false);
+}
+
+const Loader::FunctionHooks & Systemloader::GetFunctionHooks() const
+{
+    return impl->m_functionHooks;
+}
+
+void Systemloader::OnHookedCall(uint32_t index, uint64_t * arguments)
+{
+    impl->m_functionHooks.Call(index, arguments);
 }
 
 bool Systemloader::ReloadCheats()
@@ -455,6 +467,8 @@ bool Systemloader::PrepareRom(const char * fileName, uint64_t program_id, int32_
     IOperatingSystem & operatingSystem = impl->m_modules.OperatingSystem();
     operatingSystem.SetApplicationLaunchParameters(program_index, previous_program_index, launch_type);
 
+    impl->m_functionHooks.Clear();
+    impl->m_modules.SystemReady(impl->m_functionHooks);
     const auto [load_result, load_parameters] = app_loader->Load(*this, impl->m_modules);
     if (load_result != LoaderResultStatus::Success)
     {
