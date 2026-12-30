@@ -70,6 +70,9 @@ struct Runtime {
         ++submission;
         ++finishes;
     }
+    void FinishMidDraw() {
+        Finish();
+    }
     uint32_t finishes{};
     uint64_t CurrentTick() const {
         return submission;
@@ -196,7 +199,7 @@ struct ImageView : VideoCommon::ImageViewBase {
 };
 
 struct Sampler {
-    Sampler(Runtime&, const Tegra::Texture::TSCEntry&) {}
+    Sampler(Runtime&, const VideoCommon::SamplerInfo&) {}
 };
 
 struct Framebuffer {
