@@ -19,6 +19,7 @@
 #include "core/file_sys/vfs/vfs.h"
 #include "module_common/log.h"
 #include "yuzu_common/fs/fs_util.h"
+#include "yuzu_common/fs/path_util.h"
 
 namespace FileSys
 {
@@ -410,7 +411,7 @@ VirtualDir SaveFile::GetContainingDirectory() const
 SaveTransaction::SaveTransaction(SaveStore & store, std::string path, VirtualDir host) :
     m_store(store),
     m_path(std::move(path)),
-    m_compressed(IsCompressedSave(m_path)),
+    m_compressed(m_store.ShouldCompress(m_path)),
     m_host_directory(std::move(host)),
     m_host(m_store.HostRoot() / fs::path{Common::FS::ToU8String(m_path)}),
     m_root(std::make_shared<SaveNode>())
@@ -448,7 +449,7 @@ void SaveTransaction::Load(const NodePtr & directory, const fs::path & host, uns
         }
         else if (entry.is_regular_file() && node->name != SaveStagingName && (depth != 0 || node->name != GetSaveDataSizeFileName()))
         {
-            node->size = m_compressed ? SaveFileReader(entry.path(), true).Size() : entry.file_size();
+            node->size = SaveFileReader(entry.path(), true).Size();
         }
         else
         {
@@ -626,7 +627,7 @@ bool SaveTransaction::ReadHost(SaveNode & file, std::span<uint8_t> data, uint64_
     {
         try
         {
-            file.reader = std::make_unique<SaveFileReader>(HostPath(*file.base), m_compressed);
+            file.reader = std::make_unique<SaveFileReader>(HostPath(*file.base), true);
         }
         catch (const std::exception & error)
         {
@@ -947,7 +948,9 @@ SaveStore::SaveStore(fs::path root, bool background) :
     m_root(std::move(root)),
     m_journals(m_root / "nxemu_save_journal"),
     m_backups(m_root / "nxemu_save_backups"),
-    m_background(background)
+    m_background(background),
+    m_compress_saves(!(Common::FS::IsUsingEdenNand() &&
+                       m_root == Common::FS::GetYuzuPath(Common::FS::YuzuPath::NANDDir)))
 {
 }
 
@@ -1261,9 +1264,14 @@ bool SaveStore::IsOpen(std::string_view path)
     return open != m_open.end() && !open->second.expired();
 }
 
+bool SaveStore::ShouldCompress(std::string_view path) const
+{
+    return m_compress_saves && IsCompressedSave(path);
+}
+
 void SaveStore::Prepare(std::string_view path)
 {
-    if (!IsCompressedSave(path))
+    if (!ShouldCompress(path))
     {
         return;
     }

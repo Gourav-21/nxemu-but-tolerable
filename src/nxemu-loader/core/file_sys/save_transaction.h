@@ -153,6 +153,8 @@ public:
         return m_root;
     }
 
+    bool ShouldCompress(std::string_view path) const;
+
     // Keeps the changes of all of them, or of none. They must be of this store.
     bool Commit(std::span<const std::shared_ptr<SaveTransaction>> saves);
 
@@ -194,6 +196,7 @@ private:
     const std::filesystem::path m_journals;
     const std::filesystem::path m_backups;
     const bool m_background;
+    const bool m_compress_saves;
 
     // Order: m_apply_mutex, m_mutex, SaveTransaction::m_mutex.
     std::mutex m_apply_mutex;

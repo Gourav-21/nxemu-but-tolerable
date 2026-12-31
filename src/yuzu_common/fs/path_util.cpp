@@ -171,9 +171,16 @@ public:
         GenerateYuzuPath(YuzuPath::ShaderDir, yuzu_path / SHADER_DIR);
         GenerateYuzuPath(YuzuPath::TASDir, yuzu_path / TAS_DIR);
         GenerateYuzuPath(YuzuPath::IconsDir, yuzu_path / ICONS_DIR);
+        using_eden_nand = has_eden_nand;
+    }
+
+    bool IsUsingEdenNand() const {
+        return using_eden_nand;
     }
 
 private:
+    bool using_eden_nand = false;
+
     PathManagerImpl() {
         Reinitialize();
     }
@@ -279,6 +286,10 @@ const fs::path& GetYuzuPath(YuzuPath yuzu_path) {
 
 std::string GetYuzuPathString(YuzuPath yuzu_path) {
     return PathToUTF8String(GetYuzuPath(yuzu_path));
+}
+
+bool IsUsingEdenNand() {
+    return PathManagerImpl::GetInstance().IsUsingEdenNand();
 }
 
 void SetYuzuPath(YuzuPath yuzu_path, const fs::path& new_path) {

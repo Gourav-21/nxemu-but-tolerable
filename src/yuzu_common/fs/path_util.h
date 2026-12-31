@@ -313,4 +313,7 @@ enum class DirectorySeparator {
 // Gets the extension of the filename
 [[nodiscard]] std::string_view GetExtensionFromFilename(std::string_view name);
 
+/// Returns whether the active NAND directory is shared from an existing Eden installation.
+[[nodiscard]] bool IsUsingEdenNand();
+
 } // namespace Common::FS
