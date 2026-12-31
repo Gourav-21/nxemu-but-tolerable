@@ -944,13 +944,27 @@ std::shared_ptr<SaveStore> SaveStore::Get(const fs::path & root)
     return store;
 }
 
+namespace
+{
+bool IsSamePath(const fs::path & lhs, const fs::path & rhs)
+{
+    std::error_code ec;
+    if (fs::equivalent(lhs, rhs, ec))
+    {
+        return true;
+    }
+    ec.clear();
+    return fs::weakly_canonical(lhs, ec) == fs::weakly_canonical(rhs, ec);
+}
+} // namespace
+
 SaveStore::SaveStore(fs::path root, bool background) :
     m_root(std::move(root)),
     m_journals(m_root / "nxemu_save_journal"),
     m_backups(m_root / "nxemu_save_backups"),
     m_background(background),
     m_compress_saves(!(Common::FS::IsUsingEdenNand() &&
-                       m_root == Common::FS::GetYuzuPath(Common::FS::YuzuPath::NANDDir)))
+                       IsSamePath(m_root, Common::FS::GetYuzuPath(Common::FS::YuzuPath::NANDDir))))
 {
 }
 
