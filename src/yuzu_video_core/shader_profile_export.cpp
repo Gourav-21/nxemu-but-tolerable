@@ -479,10 +479,10 @@ JsonValue Assemble(Model & model, const ExportOptions & options, ExportReport & 
             // every other normalized byte (programs, sizes, pool and state).
             VideoCommon::FixedPipelineState state{};
             state.raw2 = static_cast<uint32_t>(At(key, 420, 4));
-            using Hint = Tegra::Engines::Maxwell3D::EngineHint;
-            if (state.app_stage == Hint::None)
+            using Hint = VideoCommon::IR::DrawParameterSource;
+            if (state.app_stage == Hint::Guest)
             {
-                state.app_stage.Assign(Hint::OnHLEMacro);
+                state.app_stage.Assign(Hint::Host);
                 std::string twin = key;
                 Put(twin, 420, state.raw2, 4);
                 found = source.find(twin);
@@ -582,7 +582,7 @@ std::map<std::string, uint64_t> ProgramHashes(const JsonValue & profile)
 }
 std::string RecipeContent(JsonValue r)
 {
-    for (const char * field : {"source_contexts", "synthetic", "played"})
+    for (const char * field : {"source_contexts", "synthetic", "played", "likelihood"})
         r.removeMember(field);
     return Canonical(r);
 }
@@ -602,6 +602,8 @@ void AppendRecipe(JsonValue & table, std::map<std::string, unsigned> & index, co
     }
     else if (std::as_const(kept)["synthetic"].asBool() && r["played"].asBool())
         kept["played"] = true;
+    if (r["likelihood"].isObject())
+        for (const std::string & version : r["likelihood"].GetMemberNames()) kept["likelihood"][version] = r["likelihood"][version];
     JsonValue & versions = kept["source_contexts"];
     std::set<std::string> known;
     for (const JsonValue & version : std::as_const(versions))
@@ -611,7 +613,7 @@ void AppendRecipe(JsonValue & table, std::map<std::string, unsigned> & index, co
 }
 std::string RecipePipeline(JsonValue r)
 {
-    for (const char * field : {"source_contexts", "synthetic", "played", "environments"})
+    for (const char * field : {"source_contexts", "synthetic", "played", "likelihood", "environments"})
         r.removeMember(field);
     return Canonical(r);
 }

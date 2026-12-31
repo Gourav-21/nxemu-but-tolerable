@@ -19,7 +19,6 @@ namespace VideoCommon::ShaderProfile
 {
 namespace
 {
-using Maxwell = Tegra::Engines::Maxwell3D::Regs;
 // Facts of every NVN game: where texture handles are bound, and the default viewport transform.
 constexpr uint32_t TextureBank = 2, ViewportTransform = 1, Start = 0x100010;
 // Compute programs have no header and start on 0x100 bytes.
@@ -82,10 +81,10 @@ Facts Study(const std::string& key, const HarvestedProgram& program, const Shade
 std::vector<uint32_t> GuestWords(const Facts& vertex, const Facts* fragment) {
     VideoCommon::GuestPipelineState guest;
     VideoCommon::FixedPipelineState& state = guest.complete;
-    state.topology.Assign(Maxwell::PrimitiveTopology::Triangles);
+    state.SetTopology(VideoCommon::IR::Topology::Triangles);
     state.ndc_minus_one_to_one.Assign(1);
-    state.polygon_mode.Assign(VideoCommon::FixedPipelineState::PackPolygonMode(Maxwell::PolygonMode::Fill));
-    state.alpha_test_func.Assign(VideoCommon::FixedPipelineState::PackComparisonOp(Maxwell::ComparisonOp::Always_GL));
+    state.polygon_mode.Assign(static_cast<uint32_t>(VideoCommon::IR::PolygonMode::Fill));
+    state.alpha_test_func.Assign(static_cast<uint32_t>(VideoCommon::IR::CompareOp::Always));
     state.depth_enabled.Assign(1);
     state.depth_format.Assign(static_cast<uint32_t>(Tegra::DepthFormat::Z32_FLOAT));
     state.provoking_vertex_last.Assign(1);
@@ -105,7 +104,7 @@ std::vector<uint32_t> GuestWords(const Facts& vertex, const Facts* fragment) {
             state.attachments[i].mask_a.Assign(1);
         }
     }
-    using Attribute = Maxwell::VertexAttribute;
+    using Numeric = VideoCommon::IR::VertexNumeric;
     uint32_t offset = 0;
     for (uint32_t i = 0; i < 32; ++i) {
         if (((vertex.read_inputs >> i) & 1) == 0) continue;
@@ -113,10 +112,10 @@ std::vector<uint32_t> GuestWords(const Facts& vertex, const Facts* fragment) {
         attribute.enabled.Assign(1);
         attribute.buffer.Assign(0);
         attribute.offset.Assign(offset);
-        attribute.type.Assign(static_cast<uint32_t>(vertex.inputs[i] == StaticProgram::InputType::Signed     ? Attribute::Type::SInt
-                                               : vertex.inputs[i] == StaticProgram::InputType::Unsigned ? Attribute::Type::UInt
-                                                                                                        : Attribute::Type::Float));
-        attribute.size.Assign(static_cast<uint32_t>(Attribute::Size::Size_R32_G32_B32_A32));
+        attribute.type.Assign(static_cast<uint32_t>(vertex.inputs[i] == StaticProgram::InputType::Signed     ? Numeric::SInt
+                                               : vertex.inputs[i] == StaticProgram::InputType::Unsigned ? Numeric::UInt
+                                                                                                        : Numeric::Float));
+        attribute.size.Assign(static_cast<uint32_t>(VideoCommon::IR::VertexLayout::R32G32B32A32));
         offset += 16;
     }
     guest.enabled_vertex_streams = 1;
@@ -229,7 +228,7 @@ uint64_t RecipeWork(const Recipe & recipe)
     return bytes;
 }
 
-std::vector<Recipe> StaticRecipes(const StaticPipelines & found, const StaticOrderOptions & options, size_t * foreground_count)
+std::vector<FoundRecipe> StaticRecipes(const StaticPipelines & found)
 {
     struct Ready
     {
@@ -239,6 +238,30 @@ std::vector<Recipe> StaticRecipes(const StaticPipelines & found, const StaticOrd
     std::map<std::string, Ready> ready;
     for (const auto & [key, shader] : found.shaders)
         ready[key] = {EnvironmentBytes(shader.environment, shader.code), ProgramHash(*shader.code)};
+    std::vector<FoundRecipe> recipes;
+    recipes.reserve(found.pipelines.size());
+    for (const StaticPipeline & pipeline : found.pipelines)
+    {
+        Recipe recipe;
+        recipe.compute = pipeline.compute;
+        recipe.synthetic = true;
+        recipe.guest_words = pipeline.guest_words;
+        recipe.workgroup_size = pipeline.workgroup_size;
+        recipe.shared_memory_size = pipeline.shared_memory_size;
+        for (const std::string & key : pipeline.programs)
+        {
+            const Ready & program = ready.at(key);
+            recipe.environments.push_back(program.environment);
+            const size_t slot = static_cast<size_t>(std::ranges::find(pipeline.shader_hashes, ProgramKeyHash(key)) - pipeline.shader_hashes.begin());
+            recipe.shader_hashes[slot] = program.hash;
+        }
+        recipes.push_back({std::move(recipe), pipeline.unlikely ? Likelihood::Unlikely : pipeline.matched ? Likelihood::Matched : Likelihood::Stored});
+    }
+    return recipes;
+}
+
+std::vector<Recipe> OrderRecipes(std::vector<FoundRecipe> found, const StaticOrderOptions & options, size_t * foreground_count)
+{
     constexpr uint8_t FirstUnlikely = 3;
     struct Ranked
     {
@@ -248,30 +271,15 @@ std::vector<Recipe> StaticRecipes(const StaticPipelines & found, const StaticOrd
         Recipe recipe;
     };
     std::vector<Ranked> ranked;
-    ranked.reserve(found.pipelines.size());
-    for (const StaticPipeline & pipeline : found.pipelines)
+    ranked.reserve(found.size());
+    for (auto & [recipe, likelihood] : found)
     {
-        Recipe recipe;
-        recipe.compute = pipeline.compute;
-        recipe.synthetic = true;
-        recipe.guest_words = pipeline.guest_words;
-        recipe.workgroup_size = pipeline.workgroup_size;
-        recipe.shared_memory_size = pipeline.shared_memory_size;
-        bool preferred{}, too_large{};
-        for (const std::string & key : pipeline.programs)
-        {
-            const Ready & program = ready.at(key);
-            recipe.environments.push_back(program.environment);
-            if (program.environment.size() > MaxPreparedProgram) too_large = true;
-            const size_t slot = static_cast<size_t>(std::ranges::find(pipeline.shader_hashes, ProgramKeyHash(key)) - pipeline.shader_hashes.begin());
-            recipe.shader_hashes[slot] = program.hash;
-            if (options.preferred_shaders.contains(program.hash)) preferred = true;
-        }
-        if (too_large) continue;
+        if (std::ranges::any_of(recipe.environments, [](const SharedShaderBytes & program) { return program.size() > MaxPreparedProgram; })) continue;
+        const bool preferred = std::ranges::any_of(recipe.shader_hashes, [&](uint64_t hash) { return hash && options.preferred_shaders.contains(hash); });
         if (recipe.compute && options.skip_compute.contains(recipe.shader_hashes[0])) continue;
         if (!recipe.compute && options.skip_graphics.contains(recipe.shader_hashes)) continue;
         // An unlikely set stays one with a shader seen in play: that shader has likelier sets.
-        const uint8_t tier = pipeline.unlikely ? (preferred ? FirstUnlikely : FirstUnlikely + 1) : preferred ? 0 : pipeline.matched ? 2 : 1;
+        const uint8_t tier = likelihood == Likelihood::Unlikely ? (preferred ? FirstUnlikely : FirstUnlikely + 1) : preferred ? 0 : likelihood == Likelihood::Matched ? 2 : 1;
         const uint64_t work = RecipeWork(recipe);
         ranked.push_back({tier, !recipe.compute, work, std::move(recipe)});
     }

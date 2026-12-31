@@ -32,7 +32,7 @@ Conductor::Conductor(Core::System & system, Container & container, DisplayList &
             "ScreenComposition",
             [this](int64_t, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
                 m_signal.Set();
-                return std::chrono::nanoseconds(this->GetNextTicks());
+                return std::chrono::nanoseconds(this->ScheduleNextFrame());
             });
     } else {
         m_event = Core::Timing::CreateEvent(
@@ -40,7 +40,7 @@ Conductor::Conductor(Core::System & system, Container & container, DisplayList &
             [this](int64_t, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
                 m_signal.Set();
                 m_system.SpeedLimiter().DoSpeedLimiting(m_system.CoreTiming().GetGlobalTimeUs());
-                return std::chrono::nanoseconds(this->GetNextTicks());
+                return std::chrono::nanoseconds(this->ScheduleNextFrame());
             });
     }
 
@@ -111,6 +111,16 @@ void Conductor::VsyncThread(std::stop_token token)
     }
 }
 
+int64_t Conductor::ScheduleNextFrame()
+{
+    // Without a speed limit the game never waits for the screen: these events are too close to each
+    // other to stay awake for each one
+    constexpr int64_t MinPreciseFrameNs = 2'000'000;
+    const int64_t ticks = GetNextTicks();
+    m_event->precise.store(ticks >= MinPreciseFrameNs, std::memory_order_relaxed);
+    return ticks;
+}
+
 int64_t Conductor::GetNextTicks() const
 {
     auto speed_scale = 1.f;
@@ -140,7 +150,13 @@ int64_t Conductor::GetNextTicks() const
 
     const float effective_fps =
         60.f / static_cast<float>(m_swap_interval.load(std::memory_order_relaxed));
-    return static_cast<int64_t>(speed_scale * (1000000000.f / effective_fps));
+    const double period = static_cast<double>(speed_scale) * (1000000000.0 / effective_fps);
+    if (speed_scale != 1.f)
+    {
+        return static_cast<int64_t>(period);
+    }
+    // At normal speed, stay with a host display that is slightly slower
+    return static_cast<int64_t>(period * (1.0 + m_system.GetVideo().DisplayStretchPpm() / 1e6));
 }
 
 } // namespace Service::VI
