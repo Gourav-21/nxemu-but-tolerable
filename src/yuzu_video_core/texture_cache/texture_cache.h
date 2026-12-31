@@ -634,11 +634,13 @@ uint64_t TextureCache<P>::RunGarbageCollector()
         return false;
     };
 
-    // Try to remove anything old enough and not high priority.
+    // A long prefix of decoding, costly or GPU-modified textures can exceed
+    // the visit budget indefinitely. Resume each pass independently so that
+    // the aggressive pass still considers the oldest costly textures first.
     Configure(false);
     if (frame_tick > ticks_to_destroy)
     {
-        lru_cache.ForEachItemBelow(frame_tick - ticks_to_destroy, Cleanup);
+        lru_cache.template ScanBelow<0>(frame_tick - ticks_to_destroy, Cleanup);
     }
 
     // If pressure is still too high, prune aggressively.
@@ -647,7 +649,7 @@ uint64_t TextureCache<P>::RunGarbageCollector()
         Configure(true);
         if (frame_tick > ticks_to_destroy)
         {
-            lru_cache.ForEachItemBelow(frame_tick - ticks_to_destroy, Cleanup);
+            lru_cache.template ScanBelow<1>(frame_tick - ticks_to_destroy, Cleanup);
         }
     }
 
@@ -2782,7 +2784,8 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size, bool native_re
     // Keep independent staging allocations alive until their shared GPU fence completes.
     // Waiting once per image serializes CPU and GPU when a readback spans multiple images.
     static const bool batch_native = std::getenv("NXEMU_NCE_BATCH_READBACK") != nullptr;
-    if (images.size() > 1 || (native_read && batch_native))
+    static const bool serial = std::getenv("NXEMU_SERIAL_TEXTURE_READBACK") != nullptr;
+    if (!serial && (images.size() > 1 || (native_read && batch_native)))
     {
         constexpr size_t MAX_BATCH_BYTES = 64_MiB;
         constexpr size_t MAX_BATCH_IMAGES = 64;
@@ -4474,7 +4477,7 @@ ImageId TextureCache<P>::FindImage(const ImageInfo & info, GPUVAddr gpu_addr,
     const bool broken_views =
         runtime.HasBrokenTextureViewFormats() || True(options & RelaxedOptions::ForceBrokenViews);
     const bool native_bgr = runtime.HasNativeBgr();
-    const bool flexible_formats = True(options & RelaxedOptions::Format);
+    const bool take_first = False(options & (RelaxedOptions::Format | RelaxedOptions::Newest));
     ImageId image_id{};
     boost::container::small_vector<ImageId, 8> image_ids;
     const auto lambda = [&](ImageId existing_image_id, ImageBase & existing_image) {
@@ -4495,7 +4498,7 @@ ImageId TextureCache<P>::FindImage(const ImageInfo & info, GPUVAddr gpu_addr,
             {
                 image_id = existing_image_id;
                 image_ids.push_back(existing_image_id);
-                return !flexible_formats && existing.format == info.format;
+                return take_first && existing.format == info.format;
             }
         }
         else if (IsSubresource(info, existing_image, gpu_addr, options, broken_views,
@@ -4503,7 +4506,7 @@ ImageId TextureCache<P>::FindImage(const ImageInfo & info, GPUVAddr gpu_addr,
         {
             image_id = existing_image_id;
             image_ids.push_back(existing_image_id);
-            return !flexible_formats && existing_image.info.format == info.format;
+            return take_first && existing_image.info.format == info.format;
         }
         return false;
     };
@@ -4595,7 +4598,7 @@ void TextureCache<P>::InvalidateScale(Image & image)
         slot_image_views.erase(image_view_id);
     }
     image.image_view_ids.clear();
-    image.image_view_infos.clear();
+    image.image_view_infos.Clear();
     InvalidateImageTables();
     has_deleted_images = true;
 }
@@ -5179,7 +5182,8 @@ std::optional<typename TextureCache<P>::BlitImages> TextureCache<P>::GetBlitImag
     const VideoCommon::IR::BlitConfig & copy)
 {
 
-    static constexpr RelaxedOptions FIND_OPTIONS = RelaxedOptions::Samples;
+    // The memory can hold an older image from another use: a blit gives no layer stride to tell them apart
+    static constexpr RelaxedOptions FIND_OPTIONS = RelaxedOptions::Samples | RelaxedOptions::Newest;
     const GPUVAddr dst_addr = dst.address;
     const GPUVAddr src_addr = src.address;
     ImageInfo dst_info(dst);
@@ -5268,8 +5272,8 @@ std::optional<typename TextureCache<P>::BlitImages> TextureCache<P>::GetBlitImag
         do
         {
             has_deleted_images = false;
-            src_id = FindOrInsertImage(src_info, src_addr, RelaxedOptions{});
-            dst_id = FindOrInsertImage(dst_info, dst_addr, RelaxedOptions{});
+            src_id = FindOrInsertImage(src_info, src_addr, RelaxedOptions::Newest);
+            dst_id = FindOrInsertImage(dst_info, dst_addr, RelaxedOptions::Newest);
         } while (has_deleted_images);
     }
     return {BlitImages{
