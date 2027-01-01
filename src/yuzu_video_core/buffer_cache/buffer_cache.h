@@ -938,6 +938,12 @@ void BufferCache<P>::BindHostGeometryBuffers(bool is_indexed) {
     // Taken before synchronizing: a write meanwhile is seen next draw
     geometry_stamp = CurrentGeometryStamp();
     if (is_indexed) {
+        if constexpr (requires { runtime.SetRestartIndex(std::optional<uint32_t>{}); }) {
+            const VideoCommon::IR::RasterBlock& raster = *ir_draw->raster;
+            runtime.SetRestartIndex(raster.primitive_restart != 0
+                                        ? std::optional{raster.restart_index}
+                                        : std::nullopt);
+        }
         BindHostIndexBuffer();
     } else if (current_draw_indirect == nullptr) {
         const VertexRange vertices = CurrentVertexRange();
@@ -980,6 +986,17 @@ void BufferCache<P>::BindHostStageUniformAndStorageBuffers(size_t stage) {
 template <class P>
 void BufferCache<P>::BindHostStageTextureBuffers(size_t stage) {
     BindHostGraphicsTextureBuffers(stage);
+}
+
+template <class P>
+bool BufferCache<P>::TextureBuffersWrittenInSubmission(size_t stage) const {
+    bool written = false;
+    ForEachEnabledBit(channel_state->enabled_texture_buffers[stage], [&](uint32_t index) {
+        const TextureBufferBinding& binding = channel_state->texture_buffers[stage][index];
+        // A sparse one is assembled into another buffer, which the binding doesn't name
+        written = written || binding.is_sparse || runtime.IsHostWritten(slot_buffers[binding.buffer_id]);
+    });
+    return written;
 }
 
 template <class P>

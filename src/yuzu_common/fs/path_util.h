@@ -316,4 +316,8 @@ enum class DirectorySeparator {
 /// Returns whether the active NAND directory is shared from an existing Eden installation.
 [[nodiscard]] bool IsUsingEdenNand();
 
+// "C:/Windows/winhelp.exe" to "C:/Windows/", "winhelp", ".exe"
+bool SplitPath(const std::string& full_path, std::string* _pPath, std::string* _pFilename,
+               std::string* _pExtension);
+
 } // namespace Common::FS

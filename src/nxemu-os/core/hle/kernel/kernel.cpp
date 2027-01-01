@@ -12,11 +12,12 @@
 
 #include "common/asserts.h"
 #include "common/scope_exit.h"
+#include "common/state_archive.h"
 #include <cstdint>
+#include "common/thread_worker.h"
 #include "module_common/log.h"
 #include "yuzu_common/common_funcs.h"
 #include "common/thread.h"
-#include "yuzu_common/thread_worker.h"
 #include "yuzu_common/hardware_properties.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -1043,6 +1044,17 @@ uint64_t KernelCore::CreateNewKernelProcessID() {
 
 uint64_t KernelCore::CreateNewUserProcessID() {
     return impl->next_user_process_id++;
+}
+
+void KernelCore::SerializeNumbers(Common::StateArchive& ar) {
+    // The services take numbers too, and they keep theirs.
+    uint32_t object_id = impl->next_object_id;
+    uint64_t thread_id = impl->next_thread_id;
+    ar(object_id, thread_id);
+    if (ar.IsLoading()) {
+        impl->next_object_id = std::max<uint32_t>(impl->next_object_id, object_id);
+        impl->next_thread_id = std::max<uint64_t>(impl->next_thread_id, thread_id);
+    }
 }
 
 void KernelCore::RegisterCoreThread(std::size_t core_id) {

@@ -13,14 +13,18 @@
 #include <unordered_map>
 
 #include <cstdint>
-#include "yuzu_common/nvdata.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/nvdrv/core/container.h"
 #include "core/hle/service/nvdrv/devices/nvdevice.h"
+#include "core/hle/service/nvdrv/nvdata.h"
 #include "core/hle/service/service.h"
 
 namespace Core {
 class System;
+}
+
+namespace SaveState {
+class Archive;
 }
 
 namespace Kernel {
@@ -98,6 +102,10 @@ public:
     void RetainNvMapPinUntilShutdown(uint32_t handle, std::shared_ptr<void> pin);
 
     NvResult QueryEvent(DeviceFD fd, uint32_t event_id, Kernel::KEvent*& event);
+
+    /// Closes every device before a state is loaded.
+    void ResetToLoad();
+    void Serialize(SaveState::Archive& ar);
 
     NvCore::Container& GetContainer() {
         return container;

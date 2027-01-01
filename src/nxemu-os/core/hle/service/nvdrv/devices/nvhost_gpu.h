@@ -9,11 +9,11 @@
 #include <memory>
 #include <vector>
 #include "common/bit_field.h"
+#include "core/hle/service/nvdrv/nvdata.h"
+#include "core/hle/service/nvnflinger/ui/fence.h"
 #include "yuzu_common/common_funcs.h"
 #include <cstdint>
-#include "yuzu_common/fence.h"
 #include "common/interface_pointer.h"
-#include "yuzu_common/nvdata.h"
 #include "common/swap.h"
 #include "core/hle/service/nvdrv/devices/nvdevice.h"
 
@@ -109,6 +109,7 @@ public:
 
     void OnOpen(NvCore::SessionId session_id, DeviceFD fd) override;
     void OnClose(DeviceFD fd) override;
+    void Serialize(SaveState::Archive& ar) override;
 
     Kernel::KEvent* QueryEvent(uint32_t event_id) override;
 

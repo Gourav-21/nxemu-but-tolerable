@@ -236,6 +236,12 @@ void RasterizerVulkan::PrepareDraw(DrawArguments arguments, Func&& draw_func) {
     if (pipeline->WritesStorage() || blocks.transform_feedback->enable != 0) {
         has_storage_writes = true;
     }
+    // What this draw reads through a table is unknown, and what it writes may have been read
+    // before the guest's barrier.
+    if (texture_cache_runtime.IsReadBarrierPending() &&
+        (has_storage_writes || pipeline->ImageWriteStages() != 0 || pipeline->UsesTextureTable())) {
+        scheduler.RequestOutsideRenderPassOperationContext();
+    }
     buffer_cache_runtime.BeginIndexBinding(is_indexed && !is_indirect_draw &&
                                            !pipeline->IsVtgAsCompute() &&
                                            !pipeline->IsTransformFeedbackEmulated());
@@ -582,6 +588,10 @@ void RasterizerVulkan::DrawTexture(const VideoCommon::IR::DrawTextureCommand& dr
     const VideoCommon::IR::ViewportsBlock& viewports = *ir_draw->viewports;
     const uint32_t up_scale = dst_rescaling ? videoSettings.resolution_info.up_scale : 1U;
     const uint32_t down_shift = dst_rescaling ? videoSettings.resolution_info.down_shift : 0U;
+    const VideoCommon::IR::DrawTextureState state = VideoCommon::IR::StateOfDrawTexture(*ir_draw);
+    if (state.blend.write_mask == 0) {
+        return;
+    }
     std::optional<VkRect2D> scissor;
     if (viewports.whole_render_area != 0) {
         scissor = RenderAreaScissor(viewports, up_scale, down_shift);
@@ -595,7 +605,8 @@ void RasterizerVulkan::DrawTexture(const VideoCommon::IR::DrawTextureCommand& dr
         }
     }
     blit_image.BlitColor(framebuffer, texture.RenderTarget(), texture.ImageHandle(),
-                         sampler->Handle(), regions.dst, regions.src, src_size, scissor);
+                         sampler->Handle(), regions.dst, regions.src, src_size, scissor,
+                         state);
     if (coherence_manager.DependenciesEnabled()) [[unlikely]] {
         texture_cache.RecordDrawTextureAccesses(scheduler.CurrentTick(), texture);
     }
@@ -752,23 +763,21 @@ void RasterizerVulkan::Clear(const VideoCommon::IR::ClearCommand& command) {
         return;
     }
 
-    const VideoCommon::IR::DepthStencilBlock::Face& stencil = ir_draw->depth_stencil->front;
-    if (use_stencil && framebuffer->HasAspectStencilBit() && stencil.write_mask != 0xFF &&
-        stencil.write_mask != 0) {
+    if (use_stencil && framebuffer->HasAspectStencilBit() && command.stencil_mask != 0xFF) {
+        const uint32_t compare_mask = ir_draw->depth_stencil->front.compare_mask;
         const Region2D dst_region = ToRegion(clear_rect.rect);
         if (device.GetDriverID() == VK_DRIVER_ID_MOLTENVK) {
             for (uint32_t layer = 0; layer < clear_rect.layerCount; ++layer) {
                 const Framebuffer* clear_framebuffer = texture_cache.GetClearFramebuffer(
                     VideoCommon::IR::TargetsBlock::MaxColors, clear_rect.baseArrayLayer + layer);
                 blit_image.ClearDepthStencil(clear_framebuffer, use_depth, command.depth_value,
-                                             static_cast<uint8_t>(stencil.write_mask),
-                                             command.stencil_value, stencil.compare_mask,
-                                             dst_region);
+                                             command.stencil_mask, command.stencil_value,
+                                             compare_mask, dst_region);
             }
         } else {
-            blit_image.ClearDepthStencil(
-                framebuffer, use_depth, command.depth_value, static_cast<uint8_t>(stencil.write_mask),
-                command.stencil_value, stencil.compare_mask, dst_region);
+            blit_image.ClearDepthStencil(framebuffer, use_depth, command.depth_value,
+                                         command.stencil_mask, command.stencil_value, compare_mask,
+                                         dst_region);
         }
     } else {
         VkClearValue clear_value{};
@@ -1097,6 +1106,8 @@ void RasterizerVulkan::WaitForIdle() {
             IdleBarrier(true);
         }
         scheduler.MarkExecutionIdle();
+    } else if (KeepPassAtBarrier()) {
+        // Nothing to order before the pass ends
     } else if (scheduler.RequestOutsideRenderPassOperationContext(IdleBarrierStages())) {
         scheduler.MarkExecutionIdle();
     } else if (!scheduler.IsExecutionIdle()) {
@@ -1104,6 +1115,17 @@ void RasterizerVulkan::WaitForIdle() {
         scheduler.MarkExecutionIdle();
     }
     fence_manager.SignalOrdering();
+}
+
+bool RasterizerVulkan::KeepPassAtBarrier() {
+    // Most draws after a barrier read none of the targets, and ending the pass stores and loads
+    // all of them on a tile GPU.
+    if (!scheduler.IsInsideRenderPass() || has_storage_writes || image_write_stages != 0 ||
+        !texture_cache.DeferReadBarrier()) {
+        return false;
+    }
+    scheduler.WaitAtPassEnd(IdleBarrierStages());
+    return true;
 }
 
 VkPipelineStageFlags RasterizerVulkan::IdleBarrierStages() const noexcept {
@@ -1173,6 +1195,9 @@ void RasterizerVulkan::FragmentBarrier() {
     // barrier so an immediately following WaitForIdle / invalidate_texture_data_cache does not
     // emit a second full-pipeline barrier.
     // The idle stages include every shader stage that can have written an image.
+    if (KeepPassAtBarrier()) {
+        return;
+    }
     if (scheduler.IsInsideRenderPass()) {
         const VkMemoryBarrier* const extra_barrier =
             has_storage_writes ? &WRITE_BARRIER
@@ -1209,7 +1234,7 @@ void RasterizerVulkan::TiledCacheBarrier() {
         coherence_manager.Dependencies().RecordBarrier(scheduler.CurrentTick());
     }
     // EndRenderPass publishes previous attachment writes before subsequent guest reads.
-    if (device.GetDriverID() == VK_DRIVER_ID_MOLTENVK) {
+    if (device.GetDriverID() == VK_DRIVER_ID_MOLTENVK && !KeepPassAtBarrier()) {
         scheduler.RequestOutsideRenderPassOperationContext();
     }
     // As in Ryubing, apply the texture barrier when shaders wrote to images. Ending the render

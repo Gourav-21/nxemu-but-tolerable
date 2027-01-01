@@ -8,9 +8,9 @@
 
 #include <memory>
 
+#include "core/hle/service/nvdrv/nvdata.h"
 #include "yuzu_common/common_funcs.h"
 #include <cstdint>
-#include "yuzu_common/nvdata.h"
 
 namespace Service::Nvidia::NvCore {
 class NvMap;
@@ -108,7 +108,18 @@ public:
                            std::shared_ptr<NvGraphicBuffer> buffer);
     ~GraphicBuffer();
 
+    /// One that a state holds: its use of the handle is already counted. The map is null when it
+    /// uses none.
+    static std::shared_ptr<GraphicBuffer> Loaded(Service::Nvidia::NvCore::NvMap* nvmap,
+                                                 const NvGraphicBuffer& content);
+
+    bool UsesHandle() const {
+        return m_nvmap != nullptr;
+    }
+
 private:
+    explicit GraphicBuffer(const NvGraphicBuffer& content) : NvGraphicBuffer(content) {}
+
     Service::Nvidia::NvCore::NvMap* m_nvmap{};
 };
 

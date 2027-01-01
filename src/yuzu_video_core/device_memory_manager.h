@@ -15,11 +15,11 @@
 #include <utility>
 #include <vector>
 
-#include "yuzu_common/nvdata.h"
 #include "yuzu_video_core/address_types.h"
 #include <cstdint>
 #include "yuzu_video_core/range_mutex.h"
 #include "common/scratch_buffer.h"
+#include "common/state_archive.h"
 #include "common/virtual_buffer.h"
 #include "yuzu_video_core/flush_region_cache_filter.h"
 #include "yuzu_video_core/lock_order.h"
@@ -32,6 +32,10 @@ class Manager;
 }
 
 namespace Core {
+
+struct Asid {
+    uint64_t id;
+};
 
 constexpr size_t DEVICE_PAGEBITS = 12ULL;
 constexpr size_t DEVICE_PAGESIZE = 1ULL << DEVICE_PAGEBITS;
@@ -292,6 +296,9 @@ public:
             }
         }
     }
+    /// Saves or loads the allocations and the mappings. The processes have to be registered, and their
+    /// memory mapped, before loading.
+    void Serialize(Common::StateArchive& ar);
     void MarkBackingPinned(uint64_t physical_offset, uint64_t length) const {
         backing_memory.MarkBackingPinned(physical_offset, length);
     }
@@ -500,6 +507,19 @@ private:
     std::deque<IMemory*> registered_processes;
     std::mutex process_guard;
     IMemory* GetRegisteredProcess(Asid asid);
+
+    /// Device pages next to each other that show a process memory without a hole
+    struct MappedRun {
+        DAddr address;
+        uint64_t virtual_address;
+        uint64_t size;
+        size_t asid;
+
+        void Serialize(Common::StateArchive& ar) {
+            ar(address, virtual_address, size, asid);
+        }
+    };
+    std::vector<MappedRun> MappedRuns();
 
     // Memory protection management
 

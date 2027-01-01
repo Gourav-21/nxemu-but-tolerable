@@ -10,14 +10,18 @@
 #include <memory>
 #include <mutex>
 
+#include "core/hle/service/nvdrv/nvdata.h"
 #include "yuzu_common/common_funcs.h"
-#include "yuzu_common/nvdata.h"
 #include "core/hle/service/nvnflinger/binder.h"
 #include "core/hle/service/nvnflinger/buffer_queue_defs.h"
 #include "core/hle/service/nvnflinger/buffer_slot.h"
 #include "core/hle/service/nvnflinger/graphic_buffer_producer.h"
 #include "core/hle/service/nvnflinger/status.h"
 #include "core/hle/service/nvnflinger/window.h"
+
+namespace SaveState {
+class Archive;
+}
 
 namespace Kernel {
 class KernelCore;
@@ -50,6 +54,8 @@ public:
                   uint32_t flags) override;
 
     Kernel::KReadableEvent* GetNativeHandle(uint32_t type_id) override;
+
+    void Serialize(SaveState::Archive& ar);
 
 public:
     Status RequestBuffer(int32_t slot, std::shared_ptr<GraphicBuffer>* buf);

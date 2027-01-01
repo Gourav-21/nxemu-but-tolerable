@@ -3,7 +3,7 @@
 
 #include "common/math_util.h"
 #include "core/hle/service/cmif_types.h"
-#include "yuzu_common/fence.h"
+#include "core/hle/service/nvnflinger/ui/fence.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/vi/shared_buffer_manager.h"
 
@@ -18,6 +18,8 @@ public:
     explicit ISystemDisplayService(Core::System& system_, std::shared_ptr<Container> container,
                                    std::shared_ptr<IApplicationDisplayService> application_service);
     ~ISystemDisplayService() override;
+
+    void Serialize(SaveState::Archive& ar);
 
 private:
     Result GetLayerZ(Out<int64_t> out_z_value, uint64_t layer_id);

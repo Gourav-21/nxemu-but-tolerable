@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <cstring>
 #include <span>
 
 #include "nxemu-video/video_settings.h"
@@ -52,6 +53,12 @@ public:
     [[nodiscard]] StagingBufferRef UploadStagingBuffer(size_t size) {
         return staging_pool.Request(size, MemoryUsage::Upload);
     }
+    /// To copy the same zeros many times. A runtime can keep them where the GPU reads them fastest.
+    [[nodiscard]] StagingBufferRef ZeroStagingBuffer(size_t size) {
+        const StagingBufferRef staging = UploadStagingBuffer(size);
+        std::memset(staging.mapped_span.data(), 0, size);
+        return staging;
+    }
     [[nodiscard]] StagingBufferRef DownloadStagingBuffer(size_t size, bool deferred = false) {
         return staging_pool.Request(size, MemoryUsage::Download, deferred);
     }
@@ -72,6 +79,12 @@ public:
         scheduler.MarkBufferWrite(buffer.Handle());
     }
 
+    /// Whether the commands recorded since the last submission write the buffer
+    template <class Buffer>
+    [[nodiscard]] bool IsHostWritten(const Buffer& buffer) const {
+        return scheduler.IsBufferWritten(buffer.Handle());
+    }
+
     /// Ends the pass before a draw samples an image the pass wrote: on a tiler these writes are
     /// still in tile memory until then.
     void BarrierFeedbackLoop() {
@@ -83,8 +96,19 @@ public:
         return scheduler.RenderPassEndTick();
     }
 
+    /// The guest wants to read what the open pass wrote. The pass ends only when a draw does.
+    void DeferReadBarrier() noexcept {
+        read_barrier_tick = scheduler.RenderPassEndTick();
+    }
+    [[nodiscard]] bool IsReadBarrierPending() const noexcept {
+        return read_barrier_tick == scheduler.RenderPassEndTick();
+    }
+
     Scheduler& scheduler;
     StagingBufferPool& staging_pool;
+
+private:
+    uint64_t read_barrier_tick{~uint64_t{0}};
 };
 
 /// Device buffers that image conversions copy through, one for each power of two. A buffer leaves

@@ -15,12 +15,15 @@
 #include "common/bit_field.h"
 #include "yuzu_video_core/address_types.h"
 #include <cstdint>
-#include "yuzu_common/nvdata.h"
 #include "yuzu_video_core/cdma_pusher.h"
 #include "yuzu_video_core/framebuffer_config.h"
 #include "yuzu_video_core/lock_order.h"
 #include <nxemu-module-spec/operating_system.h>
 #include <nxemu-module-spec/video.h>
+
+namespace Common {
+class StateArchive;
+}
 
 namespace Core {
 class System;
@@ -149,6 +152,7 @@ class Host1x;
 } // namespace Host1x
 
 class MemoryManager;
+struct MappingChange;
 
 /// Locks of the decode thread and of the GPU thread, see GPU::LockExecution
 struct ExecutionLock {
@@ -241,7 +245,7 @@ public:
     void RendererFrameEndNotify();
 
     void RequestComposite(std::vector<Tegra::FramebufferConfig>&& layers,
-                          std::vector<Service::Nvidia::NvFence>&& fences);
+                          std::vector<VideoNvFence>&& fences);
 
     /// True while the requested frame waits for its acquire fences.
     [[nodiscard]] bool CompositeAwaitsFences();
@@ -279,6 +283,16 @@ public:
 
     /// Writes every GPU-modified cache back to guest memory. GPU thread only.
     void FlushAllToGuest();
+
+    /// Runs every command pushed so far and signals its fences. Returns false when a command still
+    /// waits for the guest at the end of the timeout.
+    [[nodiscard]] bool WaitIdle(std::chrono::milliseconds timeout);
+
+    /// Save states: where each video decoder is in its commands. They have to be idle.
+    void SerializeVideoDecoders(Common::StateArchive& ar);
+
+    /// The channel of this bind id as a new one, to load its state. GPU thread only.
+    std::shared_ptr<Control::ChannelState> RemakeChannel(int32_t channel_id);
 
     /// The allocated channels, by bind id
     [[nodiscard]] std::vector<std::shared_ptr<Control::ChannelState>> ChannelStates();
@@ -335,6 +349,9 @@ public:
     /// Excludes command recording/compositing while guest GPU mappings change.
     /// Never hold this lock while enqueueing and waiting for a GPU-thread request.
     ExecutionLock LockExecution();
+
+    /// Changes a GPU address space for the commands submitted after this call
+    void ChangeMapping(const MappingChange& change);
 
     /// Work queue from the decode thread to the GPU thread
     VideoCommon::GPUThread::BackQueue& BackQueue();

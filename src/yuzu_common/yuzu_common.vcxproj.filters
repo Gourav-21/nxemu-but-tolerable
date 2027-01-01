@@ -30,9 +30,6 @@
     <ClInclude Include="simd_x64.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="string_util.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="fs\file.h">
       <Filter>Header Files\fs</Filter>
     </ClInclude>
@@ -66,19 +63,7 @@
     <ClInclude Include="param_package.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="thread_worker.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
     <ClInclude Include="typed_address.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="socket_types.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="fence.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="nvdata.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="hardware_properties.h">
@@ -92,9 +77,6 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="string_util.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="address_space.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

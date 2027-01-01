@@ -12,6 +12,7 @@
 #include <string>
 
 #include "common/sha256.h"
+#include "common/std_string.h"
 #include "core/crypto/aes_util.h"
 #include "core/crypto/key_manager.h"
 #include "core/crypto/xts_encryption_layer.h"
@@ -80,9 +81,9 @@ NAX::NAX(VirtualFile file_)
         return;
     }
 
-    const std::string two_dir = Common::ToUpper(std::string{match[1]});
-    const std::string nca_id = Common::ToLower(std::string{match[2]});
-    status = Parse(std::format("/registered/{}/{}.nca", two_dir, nca_id));
+    const std::string two_dir = stdstr(match[1].str()).ToUpper();
+    const std::string nca_id = stdstr(match[2].str()).ToLower();
+    status = Parse(fmt::format("/registered/{}/{}.nca", two_dir, nca_id));
 }
 
 NAX::NAX(VirtualFile file_, std::array<uint8_t, 0x10> nca_id)

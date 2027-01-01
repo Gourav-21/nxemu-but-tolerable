@@ -18,6 +18,7 @@
 #include <boost/container/small_vector.hpp>
 #include <queue>
 
+#include "common/thread_worker.h"
 #include "yuzu_video_core/address_types.h"
 #include <cstdint>
 #include "yuzu_video_core/texture_cache/hash.h"
@@ -29,7 +30,6 @@
 #include "yuzu_video_core/recursive_mutex.h"
 #include "common/scratch_buffer.h"
 #include "yuzu_video_core/slot_vector.h"
-#include "yuzu_common/thread_worker.h"
 #include "yuzu_video_core/bindings/draw_bindings.h"
 #include "yuzu_video_core/compatible_formats.h"
 #include "yuzu_video_core/control/channel_state_cache.h"
@@ -62,6 +62,10 @@ struct ComputeCommand;
 struct DrawBlocks;
 }
 
+namespace Shader {
+enum class ImageFormat : uint32_t;
+}
+
 namespace VideoCommon {
 
 class CpuReadTextures;
@@ -74,6 +78,7 @@ using namespace Common::Literals;
 struct ImageViewInOut {
     uint32_t index{};
     bool blacklist{};
+    std::optional<Shader::ImageFormat> storage_format{};
     /// Entry of a table indexed by the shader, which may never sample it
     bool is_table{};
     /// Compute shadow instructions need a depth-capable view even for an R32F TIC.
@@ -428,6 +433,10 @@ public:
     /// Handle feedback loops during draws.
     void CheckFeedbackLoop(std::span<const ImageViewInOut> views);
 
+    /// Leaves a guest barrier to the next draws. False when the open pass has to end now:
+    /// CheckFeedbackLoop does not know what it wrote.
+    [[nodiscard]] bool DeferReadBarrier();
+
     /// Marks the render targets a draw writes, for the feedback loop checks of later draws.
     void MarkRenderTargetsWritten(uint32_t color_mask, bool depth);
 
@@ -488,6 +497,17 @@ public:
 
     [[nodiscard]] bool IsImageGpuModified(ImageId id) const noexcept {
         return id && True(slot_images[id].flags & ImageFlagBits::GpuModified);
+    }
+
+    /// True when a command recorded since the last submission fills the image. Commands moved ahead
+    /// of that submission would read what it held before.
+    [[nodiscard]] bool IsImageWrittenInSubmission(ImageId id) const noexcept {
+        return slot_images[id].host_content_tick == runtime.CurrentTick();
+    }
+    [[nodiscard]] bool AreViewsWrittenInSubmission(std::span<const ImageViewInOut> views) const {
+        return std::ranges::any_of(views, [this](const ImageViewInOut& view) {
+            return IsImageWrittenInSubmission(slot_image_views[view.id].image_id);
+        });
     }
 
     /// True when marking the image as written while it was not can lose guest data. Another image
@@ -643,6 +663,9 @@ public:
     /// Remove images in a region
     void UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size,
                         bool preserve_contents = false);
+
+    /// Once the pages are changed: finds the memory of the sparse images UnmapGPUMemory kept
+    void UpdateSparseImages();
 
     /// Blit an image with the given parameters
     bool BlitImage(const VideoCommon::IR::BlitSurface& dst,
@@ -835,8 +858,51 @@ private:
     void WriteBackImage(Tegra::MemoryManager& image_memory, const ImageBase& image,
                         std::span<const BufferImageCopy> copies, std::span<const uint8_t> memory);
 
-    /// Uploads a large 2D image in 32 MiB chunks instead of one staging buffer of its size.
+    /// Uploads a large image in 32 MiB chunks instead of one staging buffer of its size.
     bool UploadInChunks(Image& image);
+
+    /// Uploads only the pages of a sparse image that have memory, and clears the others once.
+    bool UploadSparseImage(Image& image, const DirtySpanTracker& dirty_spans,
+                           uint64_t readback_serial);
+
+    /// Clears sorted guest ranges. The plan must handle the layout of the image.
+    void ClearSpans(Image& image, std::span<const DirtyByteSpan> spans);
+
+    /// Uploads sorted guest ranges in chunks. The plan must handle the layout of the image.
+    void UploadSpansInChunks(Image& image, std::span<const DirtyByteSpan> spans);
+
+    /// Whether UploadSparseImage handles the image
+    bool CanUploadSparsePages(const Image& image) const;
+
+    /// Whether a change of some of its pages can keep the image and upload only these pages
+    bool CanKeepSparseImage(const Image& image) const;
+
+    /// Calls func(address, size) for the device memory of an image: all of it at cpu_addr, unless
+    /// its pages are apart or some have no memory
+    template <typename Func>
+    void ForEachMappedRange(Tegra::MemoryManager& memory, GPUVAddr gpu_addr, DAddr cpu_addr,
+                            size_t size, Func&& func) const;
+
+    /// Links a sparse image to the images that share the memory it has now. Returns false when it
+    /// has to be joined with one of them, like a new image.
+    [[nodiscard]] bool UpdateSparseOverlaps(ImageId image_id, Image& image,
+                                            Tegra::MemoryManager& memory);
+
+    /// For images that share memory but do not fit each other
+    void LinkOverlap(ImageId lhs_id, ImageId rhs_id);
+    void UnlinkOverlap(ImageId lhs_id, ImageId rhs_id);
+
+    /// Adds the device memory of a sparse image to the page table
+    void InsertSparseMaps(ImageId image_id, const Image& image, Tegra::MemoryManager& memory);
+    void RemoveSparseMaps(ImageId image_id);
+
+    /// The device memory that the sparse maps of an image cover
+    [[nodiscard]] std::vector<std::pair<DAddr, uint64_t>> SparseMapRanges(ImageId image_id) const;
+
+    /// Forces the next use of an image to find the memory it has now
+    void MarkImageRemapped(ImageId image_id, Image& image,
+                           boost::container::small_vector<ImageViewId, 16>& remapped_views);
+    void ForgetRemappedViews(std::span<const ImageViewId> remapped_views);
 
     /// Upload data from guest to an image
     template <typename StagingBuffer>
@@ -915,6 +981,11 @@ private:
     /// Find or create an image view in the given image with the passed parameters
     [[nodiscard]] ImageViewId FindOrEmplaceImageView(ImageId image_id, const ImageViewInfo& info);
 
+    /// Moves an image to storage with the full view format list. Its views keep their ids
+    void AllowAllViewFormats(ImageId image_id);
+
+    void PrepareTargetViewFormats();
+
     /// Register image in the page table
     void RegisterImage(ImageId image);
 
@@ -950,6 +1021,9 @@ private:
                                   const SubresourceRange* write = nullptr, uint32_t width = 0);
     void MarkModification(ImageBase& image, ImageId image_id, const SubresourceRange* write = nullptr,
                           uint32_t width = 0);
+    /// Note that the submission being recorded fills the image. Call it after the commands:
+    /// recording them can submit what came before, to get memory for them.
+    void MarkHostContents(ImageBase& image);
     /// Queue a preemptive readback once per batch for CPU-observed images.
     void QueuePreemptiveDownload(ImageBase& image, ImageId image_id);
     void QueueDownload(ImageBase& image, ImageId image_id);
@@ -1096,6 +1170,14 @@ private:
 
     TextureCacheCPUMap page_table;
     SparseViews sparse_views;
+    struct SparseChange {
+        ImageId image_id;
+        size_t as_id;
+        GPUVAddr gpu_addr;
+        size_t size;
+    };
+    /// Between UnmapGPUMemory and UpdateSparseImages
+    std::vector<SparseChange> sparse_changes;
 
     DAddr virtual_invalid_space{};
 

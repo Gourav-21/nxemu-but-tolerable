@@ -14,14 +14,19 @@
 #include <set>
 #include <vector>
 
+#include "core/hle/service/nvdrv/nvdata.h"
 #include "core/hle/service/nvnflinger/buffer_item.h"
 #include "core/hle/service/nvnflinger/buffer_queue_defs.h"
 #include "core/hle/service/nvnflinger/status.h"
 #include "core/hle/service/nvnflinger/window.h"
-#include "yuzu_common/nvdata.h"
+
+namespace SaveState {
+class Archive;
+}
 
 namespace Service::android {
 
+class GraphicBufferTable;
 class IConsumerListener;
 class IProducerListener;
 
@@ -34,6 +39,8 @@ public:
 
     BufferQueueCore();
     ~BufferQueueCore();
+
+    void Serialize(SaveState::Archive& ar, GraphicBufferTable& buffers);
 
 private:
     void SignalDequeueCondition();
